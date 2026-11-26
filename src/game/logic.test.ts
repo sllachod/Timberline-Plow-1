@@ -1,0 +1,688 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  applyCabinCollisionPenalty,
+  applyCarCollisionPenalty,
+  applyDestructionPenalty,
+  buildEndlessStage,
+  buildStage,
+  CABIN_HIT_SCORE_PENALTY,
+  canAffordUpgrade,
+  CAR_HIT_SCORE_PENALTY,
+  computeCollisionVehicleDamage,
+  computeComboMultiplier,
+  computeDaylightCycle,
+  computeDynamicWeather,
+  computeInfiniteDaylightElapsed,
+  computeJoystickAxes,
+  computeSpatialListenerFromCamera,
+  computeSpeedCollisionPenalty,
+  computeStarRating,
+  computeStats,
+  computeSteeringWheelInput,
+  createInitialCombo,
+  createInitialUpgrades,
+  DESTRUCTION_SCORE_PENALTY,
+  generateRescueChunk,
+  getDestructionProgress,
+  getPropSpanishLabel,
+  getStageCatalog,
+  getStageProgress,
+  getUpgradeCost,
+  HIGH_SPEED_COLLISION_THRESHOLD,
+  resolveObstacleCollisions,
+  stepCombo,
+  stepEndlessSnowRegrowth,
+  stepStuckMeter,
+  stepUfoPhysics,
+  stepVehiclePhysics,
+  sweepSnowCells,
+  VEHICLE_DEFS,
+} from './logic';
+
+test('all 3 stages build with valid snow cells, destructible props, and clear spawn corridor', () => {
+  for (let s = 0; s < 3; s++) {
+    const stage = buildStage(s);
+    assert.ok(stage.snowCells.length > 100, `Stage ${s} should have ample snow cells`);
+    assert.ok(stage.obstacles.length > 10, `Stage ${s} should have scenic obstacles`);
+    assert.ok(stage.pickups.length >= 4, `Stage ${s} should have pickups`);
+    const destructibles = stage.obstacles.filter((o) => o.destructible);
+    assert.ok(destructibles.length >= 10, `Stage ${s} should have destructible urban props`);
+
+    for (const obs of stage.obstacles) {
+      const dist = Math.hypot(obs.x - stage.spawnX, obs.z - stage.spawnZ);
+      assert.ok(
+        dist > obs.radius + 1.2,
+        `Stage ${s} obstacle ${obs.id} too close to spawn (${dist.toFixed(2)})`,
+      );
+    }
+
+    const aheadSnow = stage.snowCells.some(
+      (c) => Math.abs(c.x - stage.spawnX) < 1.6 && c.z < stage.spawnZ && c.z > stage.spawnZ - 5,
+    );
+    assert.equal(aheadSnow, true, `Stage ${s} should have snow ahead of spawn`);
+  }
+});
+
+test('upgrade costs and truck stats scale monotonically', () => {
+  const upgrades = createInitialUpgrades();
+  const baseStats = computeStats(upgrades);
+  const cost0 = getUpgradeCost('blade', 0);
+  const cost1 = getUpgradeCost('blade', 1);
+  assert.ok(cost1 > cost0);
+  assert.equal(canAffordUpgrade('blade', upgrades, cost0 - 1), false);
+  assert.equal(canAffordUpgrade('blade', upgrades, cost0), true);
+
+  upgrades.blade = 2;
+  upgrades.engine = 2;
+  upgrades.heater = 2;
+  upgrades.thermos = 2;
+  const upgradedStats = computeStats(upgrades);
+  assert.ok(upgradedStats.bladeHalfWidth > baseStats.bladeHalfWidth);
+  assert.ok(upgradedStats.maxSpeed > baseStats.maxSpeed);
+  assert.ok(upgradedStats.heatRadius > baseStats.heatRadius);
+  assert.ok(upgradedStats.comboDuration > baseStats.comboDuration);
+  assert.ok(upgradedStats.coinMultiplier > baseStats.coinMultiplier);
+});
+
+test('combo multiplier climbs up to 8x and resets after timer expires', () => {
+  assert.equal(computeComboMultiplier(0), 1);
+  assert.equal(computeComboMultiplier(4), 2);
+  assert.equal(computeComboMultiplier(9), 3);
+  assert.equal(computeComboMultiplier(16), 4);
+  assert.equal(computeComboMultiplier(55), 8);
+
+  let combo = createInitialCombo(3.0);
+  const res1 = stepCombo(combo, 0.016, 5, 3.0);
+  combo = res1.combo;
+  assert.equal(combo.multiplier, 2);
+  assert.equal(res1.tieredUp, true);
+
+  combo = stepCombo(combo, 3.5, 0, 3.0).combo;
+  assert.equal(combo.multiplier, 1);
+  assert.equal(combo.streak, 0);
+});
+
+test('sweepSnowCells clears snow in front of plow', () => {
+  const stage = buildStage(0);
+  const upgrades = createInitialUpgrades();
+  const baseStats = computeStats(upgrades);
+
+  const res = sweepSnowCells(
+    stage.snowCells,
+    stage.spawnX,
+    stage.spawnZ - 2.2,
+    Math.PI,
+    baseStats,
+    2,
+    0,
+  );
+  assert.ok(res.clearedCells.length >= 2);
+  assert.ok(res.coinsEarned > 0);
+  assert.ok(res.scoreEarned > 0);
+
+  const progress = getStageProgress(stage.snowCells);
+  assert.equal(progress.clearedCount, res.clearedCells.length);
+  assert.ok(progress.clearedPercent >= 1);
+});
+
+test('destroying destructible props deducts points, resets x8 combo, and tracks urban destruction', () => {
+  const obstacles = [
+    {
+      id: 'lamp-1',
+      kind: 'lamp' as const,
+      x: 0,
+      z: 0,
+      radius: 0.6,
+      rotation: 0,
+      scale: 1,
+      variant: 0,
+      destructible: true,
+      destroyed: false,
+    },
+    {
+      id: 'cabin-1',
+      kind: 'cabin' as const,
+      x: 10,
+      z: 0,
+      radius: 2.0,
+      rotation: 0,
+      scale: 1,
+      variant: 0,
+      destructible: false,
+    },
+  ];
+
+  // Colliding with destructible lamp destroys it without pushing back
+  const col1 = resolveObstacleCollisions(0.4, 0, 1.0, obstacles, 20);
+  assert.equal(col1.destroyedObstacles.length, 1);
+  assert.equal(obstacles[0].destroyed, true);
+
+  // Subsequent pass over destroyed lamp does not re-destroy it
+  const col2 = resolveObstacleCollisions(0.4, 0, 1.0, obstacles, 20);
+  assert.equal(col2.destroyedObstacles.length, 0);
+
+  // Colliding with solid cabin pushes truck back
+  const colCabin = resolveObstacleCollisions(9.0, 0, 1.0, obstacles, 20);
+  assert.equal(colCabin.hitHard, true);
+  assert.ok(colCabin.x <= 7.01);
+
+  // Penalty deducts points and resets x8 combo to 1x / streak 0
+  const highCombo = {
+    streak: 60,
+    multiplier: 8,
+    timer: 2.5,
+    maxTimer: 3.4,
+    bestMultiplier: 8,
+  };
+  const penalized = applyDestructionPenalty(500, highCombo, 1);
+  assert.equal(penalized.score, 380);
+  assert.equal(penalized.combo.multiplier, 1);
+  assert.equal(penalized.combo.streak, 0);
+  assert.equal(penalized.combo.timer, 0);
+  assert.equal(penalized.combo.bestMultiplier, 8);
+
+  // Score clamps at 0
+  const floorZero = applyDestructionPenalty(50, highCombo, 1);
+  assert.equal(floorZero.score, 0);
+
+  const dest = getDestructionProgress(obstacles);
+  assert.equal(dest.destroyedCount, 1);
+  assert.equal(dest.totalDestructible, 1);
+  assert.equal(dest.destructionPercent, 100);
+});
+
+test('computeStarRating evaluates 0-3 stars based on urban destruction percent', () => {
+  assert.equal(computeStarRating(0, 30, false), 3);
+  assert.equal(computeStarRating(5, 30, false), 3);
+  assert.equal(computeStarRating(12, 30, false), 2);
+  assert.equal(computeStarRating(25, 30, false), 1);
+  assert.equal(computeStarRating(30, 30, false), 0);
+  assert.equal(computeStarRating(10, 30, true), 0);
+});
+
+test('computeDaylightCycle progressively darkens lighting and activates headlights', () => {
+  const morning = computeDaylightCycle(0, 80);
+  const sunset = computeDaylightCycle(24, 80);
+  const twilight = computeDaylightCycle(50, 80);
+  const night = computeDaylightCycle(80, 80);
+  const overtime = computeDaylightCycle(200, 80);
+
+  assert.equal(morning.phaseId, 'morning');
+  assert.equal(morning.phaseLabel, 'Mañana');
+  assert.equal(morning.visibilityPercent, 100);
+  assert.equal(morning.headlightIntensity, 0);
+
+  assert.equal(sunset.phaseId, 'sunset');
+  assert.equal(sunset.phaseLabel, 'Atardecer');
+  assert.ok(sunset.dirIntensity < morning.dirIntensity);
+  assert.ok(sunset.hemiIntensity < morning.hemiIntensity);
+  assert.ok(sunset.envIntensity < morning.envIntensity);
+  assert.ok(sunset.fogDensity > morning.fogDensity);
+  assert.ok(sunset.headlightIntensity > 0);
+
+  assert.equal(twilight.phaseId, 'twilight');
+  assert.equal(twilight.phaseLabel, 'Crepúsculo');
+  assert.ok(twilight.dirIntensity < sunset.dirIntensity);
+  assert.ok(twilight.headlightIntensity > sunset.headlightIntensity);
+
+  assert.equal(night.phaseId, 'night');
+  assert.equal(night.phaseLabel, 'Noche');
+  assert.equal(night.visibilityPercent, 25);
+  assert.ok(night.dirIntensity < twilight.dirIntensity);
+  assert.ok(night.hemiIntensity < twilight.hemiIntensity);
+  assert.ok(night.fogDensity > twilight.fogDensity);
+  assert.ok(night.headlightIntensity > twilight.headlightIntensity);
+  assert.ok(night.emissiveScale > morning.emissiveScale);
+
+  // Progress clamps cleanly at 1.0 beyond stage cycle duration
+  assert.equal(overtime.progress, 1);
+  assert.equal(overtime.visibilityPercent, 25);
+});
+
+test('cabin collisions report hitCabin and deduct more points than prop destruction', () => {
+  assert.ok(CABIN_HIT_SCORE_PENALTY > DESTRUCTION_SCORE_PENALTY);
+  const stage = buildStage(0);
+  const cabin = stage.obstacles.find((o) => o.kind === 'cabin');
+  assert.ok(cabin, 'Stage 0 should have cabins');
+
+  const hit = resolveObstacleCollisions(cabin.x, cabin.z + cabin.radius + 0.3, 1.12, stage.obstacles, 22);
+  assert.equal(hit.hitHard, true);
+  assert.equal(hit.hitCabin?.id, cabin.id);
+
+  const pen = applyCabinCollisionPenalty(400);
+  assert.equal(pen.pointsLost, CABIN_HIT_SCORE_PENALTY);
+  assert.equal(pen.score, 400 - CABIN_HIT_SCORE_PENALTY);
+
+  const zeroFloor = applyCabinCollisionPenalty(50);
+  assert.equal(zeroFloor.score, 0);
+});
+
+test('all stages contain unobstructed hidden snow pockets and catalog maps difficulty tiers', () => {
+  for (let s = 0; s < 3; s++) {
+    const stage = buildStage(s);
+    const hidden = stage.snowCells.filter((c) => c.hidden);
+    assert.ok(hidden.length >= 6, `Stage ${s} should have hidden snow cells`);
+
+    for (const hc of hidden) {
+      for (const obs of stage.obstacles) {
+        const dist = Math.hypot(hc.x - obs.x, hc.z - obs.z);
+        assert.ok(
+          dist > obs.radius + 0.5,
+          `Hidden snow (${hc.gx},${hc.gz}) overlaps ${obs.id} in stage ${s}`,
+        );
+      }
+    }
+
+    const firstHidden = hidden[0];
+    const stats = computeStats(createInitialUpgrades());
+    const sweep = sweepSnowCells(
+      stage.snowCells,
+      firstHidden.x,
+      firstHidden.z - 1.48,
+      0,
+      stats,
+      1,
+      2,
+    );
+    assert.ok(sweep.hiddenClearedCount >= 1);
+  }
+
+  const catalog = getStageCatalog({
+    1: { bestScore: 2450, bestStars: 3, cleared: true },
+  });
+  assert.equal(catalog.length, 3);
+  assert.deepEqual(
+    catalog.map((c) => c.difficulty),
+    ['facil', 'medio', 'dificil'],
+  );
+  assert.equal(catalog[1].bestScore, 2450);
+  assert.equal(catalog[1].bestStars, 3);
+  assert.equal(catalog[1].cleared, true);
+});
+
+test('vehicle physics cannot spin in place when stationary and curves realistically in forward and reverse', () => {
+  const stats = computeStats(createInitialUpgrades());
+  let state = {
+    x: 0,
+    z: 0,
+    yaw: 0,
+    speed: 0,
+    lateralSpeed: 0,
+    steerAngle: 0,
+  };
+
+  // Holding Left while parked turns front wheels only; chassis yaw stays 0
+  for (let i = 0; i < 15; i++) {
+    const res = stepVehiclePhysics(state, {
+      throttle: 0,
+      steerInput: 1,
+      isBoosting: false,
+      isPlowingSnow: false,
+      dt: 0.02,
+      stats,
+    });
+    state = res;
+    assert.equal(res.yaw, 0, 'Stationary truck must not spin on its own axis');
+    assert.equal(res.yawRate, 0);
+  }
+  assert.ok(state.steerAngle > 0.4, 'Front wheels should turn toward left lock while stationary');
+
+  // Accelerating forward with left steering curves yaw positively (+yaw) and moves forward-left
+  for (let i = 0; i < 20; i++) {
+    state = stepVehiclePhysics(state, {
+      throttle: 1,
+      steerInput: 1,
+      isBoosting: false,
+      isPlowingSnow: false,
+      dt: 0.02,
+      stats,
+    });
+  }
+  assert.ok(state.speed > 3, 'Truck should accelerate forward');
+  assert.ok(state.yaw > 0.25, 'Turning left while moving forward should rotate yaw positively');
+  assert.ok(state.x > 0 && state.z > 0, 'Truck should advance forward-left');
+
+  // Pressing reverse while moving forward engages braking before moving backward
+  const brakeStep = stepVehiclePhysics(state, {
+    throttle: -1,
+    steerInput: 0,
+    isBoosting: false,
+    isPlowingSnow: false,
+    dt: 0.02,
+    stats,
+  });
+  assert.equal(brakeStep.isBraking, true);
+  assert.ok(brakeStep.speed < state.speed);
+
+  // Reversing with left steering swings nose right (yaw decreases)
+  let revState = {
+    x: 0,
+    z: 0,
+    yaw: 0,
+    speed: -3.0,
+    lateralSpeed: 0,
+    steerAngle: 0.5,
+  };
+  const revStep = stepVehiclePhysics(revState, {
+    throttle: -1,
+    steerInput: 1,
+    isBoosting: false,
+    isPlowingSnow: false,
+    dt: 0.03,
+    stats,
+  });
+  assert.ok(revStep.yaw < 0, 'Reversing with left wheel lock should swing nose right (-yaw)');
+});
+
+test('dynamic weather triggers snowstorms that lower visibility, increase fog, and reduce tire grip', () => {
+  const clear = computeDynamicWeather(2, 0);
+  const flurry = computeDynamicWeather(16, 0);
+  const storm = computeDynamicWeather(27, 0);
+
+  assert.equal(clear.kind, 'clear');
+  assert.equal(clear.gripMultiplier, 1);
+  assert.equal(clear.visibilityScale, 1);
+
+  assert.equal(flurry.kind, 'flurry');
+  assert.ok(flurry.gripMultiplier < clear.gripMultiplier);
+
+  assert.equal(storm.kind, 'snowstorm');
+  assert.ok(storm.intensity >= 0.9);
+  assert.ok(storm.visibilityScale < 0.65);
+  assert.ok(storm.fogBoost > 0.01);
+  assert.ok(storm.gripMultiplier <= 0.45);
+
+  // Verify snowstorm grip visibly produces stronger lateral slide & longer braking distance
+  const stats = computeStats(createInitialUpgrades());
+  const baseState = {
+    x: 0,
+    z: 0,
+    yaw: 0,
+    speed: 8.5,
+    lateralSpeed: 0,
+    steerAngle: 0.45,
+  };
+
+  let clearTurn = baseState;
+  let stormTurn = baseState;
+  for (let i = 0; i < 12; i++) {
+    clearTurn = stepVehiclePhysics(clearTurn, {
+      throttle: 1,
+      steerInput: 1,
+      isBoosting: false,
+      isPlowingSnow: false,
+      weatherGripMultiplier: clear.gripMultiplier,
+      weatherAccelMultiplier: clear.accelMultiplier,
+      dt: 0.03,
+      stats,
+    });
+    stormTurn = stepVehiclePhysics(stormTurn, {
+      throttle: 1,
+      steerInput: 1,
+      isBoosting: false,
+      isPlowingSnow: false,
+      weatherGripMultiplier: storm.gripMultiplier,
+      weatherAccelMultiplier: storm.accelMultiplier,
+      dt: 0.03,
+      stats,
+    });
+  }
+  assert.ok(
+    Math.abs(stormTurn.lateralSpeed) > Math.abs(clearTurn.lateralSpeed) * 1.5,
+    'Snowstorm should produce stronger lateral drift than clear weather',
+  );
+
+  const clearBrake = stepVehiclePhysics(baseState, {
+    throttle: -1,
+    steerInput: 0,
+    isBoosting: false,
+    isPlowingSnow: false,
+    weatherGripMultiplier: clear.gripMultiplier,
+    dt: 0.05,
+    stats,
+  });
+  const stormBrake = stepVehiclePhysics(baseState, {
+    throttle: -1,
+    steerInput: 0,
+    isBoosting: false,
+    isPlowingSnow: false,
+    weatherGripMultiplier: storm.gripMultiplier,
+    dt: 0.05,
+    stats,
+  });
+  assert.ok(
+    stormBrake.speed > clearBrake.speed,
+    'Braking in a snowstorm should retain more speed (longer stopping distance)',
+  );
+});
+
+test('UFO vehicle catalog entry and physics support 360-degree axial rotation while stationary', () => {
+  assert.equal(VEHICLE_DEFS.length, 2);
+  assert.equal(VEHICLE_DEFS[0].id, 'truck');
+  assert.equal(VEHICLE_DEFS[0].canPivotInPlace, false);
+  assert.equal(VEHICLE_DEFS[1].id, 'ufo');
+  assert.equal(VEHICLE_DEFS[1].canPivotInPlace, true);
+
+  let ufoState = {
+    x: 4,
+    z: -3,
+    yaw: 0,
+    speed: 0,
+    lateralSpeed: 0,
+    steerAngle: 0,
+  };
+
+  for (let i = 0; i < 15; i++) {
+    ufoState = stepUfoPhysics(ufoState, {
+      throttle: 0,
+      steerInput: 1,
+      isBoosting: false,
+      isPlowingSnow: false,
+      dt: 0.02,
+      stats: computeStats(createInitialUpgrades()),
+    });
+  }
+
+  assert.equal(ufoState.x, 4, 'Stationary UFO pivot keeps x position');
+  assert.equal(ufoState.z, -3, 'Stationary UFO pivot keeps z position');
+  assert.ok(ufoState.yaw > 0.9, 'UFO must spin freely on its own axis while stationary');
+});
+
+test('high-speed collisions increase penalty points and spatial listener aligns with camera view', () => {
+  const slowProp = computeSpeedCollisionPenalty(DESTRUCTION_SCORE_PENALTY, 3.2);
+  assert.equal(slowProp.isHighSpeed, false);
+  assert.equal(slowProp.pointsLost, DESTRUCTION_SCORE_PENALTY);
+
+  const fastProp = computeSpeedCollisionPenalty(
+    DESTRUCTION_SCORE_PENALTY,
+    HIGH_SPEED_COLLISION_THRESHOLD + 2.0,
+  );
+  assert.equal(fastProp.isHighSpeed, true);
+  assert.ok(fastProp.pointsLost > DESTRUCTION_SCORE_PENALTY);
+
+  const turboProp = computeSpeedCollisionPenalty(DESTRUCTION_SCORE_PENALTY, 12.0);
+  assert.ok(turboProp.pointsLost >= fastProp.pointsLost);
+
+  const combo = {
+    streak: 25,
+    multiplier: 5,
+    timer: 2.0,
+    maxTimer: 3.4,
+    bestMultiplier: 5,
+  };
+  const slowDestruct = applyDestructionPenalty(1000, combo, 1, 2.5);
+  const fastDestruct = applyDestructionPenalty(1000, combo, 1, 10.5);
+  assert.equal(slowDestruct.isHighSpeed, false);
+  assert.equal(fastDestruct.isHighSpeed, true);
+  assert.ok(fastDestruct.pointsLost > slowDestruct.pointsLost);
+  assert.ok(fastDestruct.score < slowDestruct.score);
+
+  const slowCabin = applyCabinCollisionPenalty(1000, 2.0);
+  const fastCabin = applyCabinCollisionPenalty(1000, 10.5);
+  assert.equal(slowCabin.isHighSpeed, false);
+  assert.equal(fastCabin.isHighSpeed, true);
+  assert.ok(fastCabin.pointsLost > slowCabin.pointsLost);
+  assert.ok(fastCabin.pointsLost > fastDestruct.pointsLost);
+
+  assert.equal(getPropSpanishLabel('lamp'), 'Farol');
+  assert.equal(getPropSpanishLabel('boulder'), 'Roca');
+  assert.equal(getPropSpanishLabel('pine'), 'Pino');
+  assert.equal(getPropSpanishLabel('snowman'), 'Muñeco de nieve');
+  assert.equal(getPropSpanishLabel('cabin'), 'Cabaña');
+
+  const pose = computeSpatialListenerFromCamera(0, 10, 10, 0, 0, 0, 7.0);
+  const fwdLen = Math.hypot(pose.forwardX, pose.forwardY, pose.forwardZ);
+  const upLen = Math.hypot(pose.upX, pose.upY, pose.upZ);
+  const dot = pose.forwardX * pose.upX + pose.forwardY * pose.upY + pose.forwardZ * pose.upZ;
+  assert.ok(Math.abs(fwdLen - 1) < 1e-6);
+  assert.ok(Math.abs(upLen - 1) < 1e-6);
+  assert.ok(Math.abs(dot) < 1e-6, 'Listener forward and up vectors must be orthogonal');
+  assert.ok(pose.z > 0 && pose.y > 0, 'Virtual listener should sit behind lookAt toward camera');
+});
+
+test('mobile joystick and steering wheel helpers enforce deadzones, radial clamping, and steering direction', () => {
+  const idleJoy = computeJoystickAxes(3, -3, 50);
+  assert.equal(idleJoy.throttle, 0);
+  assert.equal(idleJoy.steerInput, 0);
+
+  const fwdJoy = computeJoystickAxes(0, -100, 50);
+  assert.equal(fwdJoy.throttle, 1);
+  assert.equal(fwdJoy.steerInput, 0);
+  assert.equal(fwdJoy.clampedY, -50);
+
+  const leftJoy = computeJoystickAxes(-50, 0, 50);
+  assert.equal(leftJoy.throttle, 0);
+  assert.equal(leftJoy.steerInput, 1);
+
+  const rightRevJoy = computeJoystickAxes(35, 35, 50);
+  assert.ok(rightRevJoy.throttle < 0);
+  assert.ok(rightRevJoy.steerInput < 0);
+
+  const idleWheel = computeSteeringWheelInput(2, 60);
+  assert.equal(idleWheel.steerInput, 0);
+  assert.equal(idleWheel.wheelDegrees, 0);
+
+  const leftWheel = computeSteeringWheelInput(-60, 60);
+  assert.equal(leftWheel.steerInput, 1);
+  assert.ok(leftWheel.wheelDegrees < -100);
+
+  const rightWheel = computeSteeringWheelInput(60, 60);
+  assert.equal(rightWheel.steerInput, -1);
+  assert.ok(rightWheel.wheelDegrees > 100);
+});
+
+test('endless stage includes stranded cars, regrows snow over time, and applies car collision penalties & vehicle damage', () => {
+  const endless = buildEndlessStage();
+  const cars = endless.obstacles.filter((o) => o.kind === 'car');
+  assert.ok(cars.length >= 4, 'Endless stage must include stranded cars');
+  assert.equal(getPropSpanishLabel('car'), 'Auto Varado');
+
+  // Verify spawn corridor is clear of cars and cabins
+  for (const obs of endless.obstacles) {
+    assert.ok(Math.hypot(obs.x - endless.spawnX, obs.z - endless.spawnZ) > obs.radius + 1.2);
+  }
+
+  // Colliding with a stranded car reports hitCar and penalizes score/combo + damages vehicle
+  const firstCar = cars[0];
+  const hit = resolveObstacleCollisions(firstCar.x, firstCar.z + firstCar.radius + 0.3, 1.12, endless.obstacles, 22);
+  assert.equal(hit.hitHard, true);
+  assert.equal(hit.hitCar?.id, firstCar.id);
+
+  const highCombo = { streak: 30, multiplier: 5, timer: 2.0, maxTimer: 3.4, bestMultiplier: 5 };
+  const carPen = applyCarCollisionPenalty(800, highCombo, 8.5);
+  assert.ok(carPen.pointsLost > CAR_HIT_SCORE_PENALTY);
+  assert.equal(carPen.combo.multiplier, 1);
+  assert.equal(carPen.combo.streak, 0);
+
+  assert.ok(computeCollisionVehicleDamage('car', 9.0) > computeCollisionVehicleDamage('car', 2.0));
+  assert.ok(computeCollisionVehicleDamage('cabin', 9.0) >= computeCollisionVehicleDamage('lamp', 9.0));
+
+  // Clear first 10 snow cells and confirm snow regrows during a storm
+  const sampleCells = endless.snowCells.slice(0, 10);
+  sampleCells.forEach((c) => {
+    c.cleared = true;
+    c.depth = 0;
+  });
+
+  let totalRegrown = 0;
+  for (let i = 0; i < 12; i++) {
+    totalRegrown += stepEndlessSnowRegrowth(sampleCells, 99, 99, 1.0, 1.0, 40);
+  }
+  assert.ok(totalRegrown >= 8, 'Cleared snow should regrow during endless snowstorm');
+  assert.ok(sampleCells.some((c) => !c.cleared && c.depth >= 1));
+
+  // Infinite daylight ping-pongs cleanly
+  assert.equal(computeInfiniteDaylightElapsed(0, 70), 0);
+  assert.equal(computeInfiniteDaylightElapsed(70, 70), 70);
+  assert.equal(computeInfiniteDaylightElapsed(100, 70), 40);
+});
+
+test('stuck meter climbs in deep snow when stalled and drains when boosting or driving fast', () => {
+  let stuck = 0;
+  let bogged = false;
+  for (let i = 0; i < 80; i++) {
+    const res = stepStuckMeter(stuck, {
+      dt: 0.05,
+      speed: 0.4,
+      throttle: 0.5,
+      isBoosting: false,
+      inSnowDepth: 3,
+      weatherIntensity: 0.9,
+      heaterLevel: 0,
+      isUfo: false,
+    });
+    stuck = res.stuckPercent;
+    bogged = res.isBoggedDown;
+  }
+  assert.equal(bogged, true);
+  assert.ok(stuck >= 90, `Stuck meter should climb toward 100 when bogged down (got ${stuck})`);
+
+  // Turbo immediately clears bogging and drains stuck meter rapidly
+  for (let i = 0; i < 40; i++) {
+    const res = stepStuckMeter(stuck, {
+      dt: 0.05,
+      speed: 4.5,
+      throttle: 1,
+      isBoosting: true,
+      inSnowDepth: 2,
+      weatherIntensity: 0.9,
+      heaterLevel: 0,
+      isUfo: false,
+    });
+    stuck = res.stuckPercent;
+    bogged = res.isBoggedDown;
+  }
+  assert.equal(bogged, false);
+  assert.equal(stuck, 0, 'Turbo / speed should drain stuck meter back to zero');
+});
+
+test('infinite rescue road generates contiguous chunks with alternating car and cabin rescue missions', () => {
+  const c0 = generateRescueChunk(0, 0);
+  const c1 = generateRescueChunk(1, c0.snowCells.length);
+  const c2 = generateRescueChunk(2, c0.snowCells.length + c1.snowCells.length);
+
+  assert.equal(c0.rescueMission, null);
+  assert.ok(c1.rescueMission && c1.rescueMission.targetKind === 'car');
+  assert.ok(c2.rescueMission && c2.rescueMission.targetKind === 'cabin');
+  assert.ok(c1.zMax <= c0.zMin + 1.5 && c1.zMin < c0.zMin, 'Chunks advance continuously along -Z');
+  assert.ok(c2.zMin < c1.zMin);
+
+  // Every rescue cell in chunk 1 is reachable without touching solid obstacles
+  const mission1 = c1.rescueMission!;
+  const rescueCells1 = c1.snowCells.filter((cell) => cell.rescueId === mission1.id);
+  assert.equal(rescueCells1.length, mission1.totalCells);
+  assert.ok(rescueCells1.length >= 3);
+
+  for (const cell of rescueCells1) {
+    for (const obs of c1.obstacles) {
+      assert.ok(
+        Math.hypot(cell.x - obs.x, cell.z - obs.z) > obs.radius + 0.4,
+        `Rescue snow cell overlaps ${obs.id}`,
+      );
+    }
+  }
+});
+
+
+

@@ -1,0 +1,127 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Fredoka', ui-rounded, system-ui, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    touch-action: none;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    font-family: var(--font-sans);
+    background-color: #c9def2;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-text-stroke {
+  paint-order: stroke fill;
+  text-shadow:
+    0 1px 0 rgba(36, 22, 14, 0.92),
+    0 -1px 0 rgba(36, 22, 14, 0.92),
+    1px 0 0 rgba(36, 22, 14, 0.92),
+    -1px 0 0 rgba(36, 22, 14, 0.92),
+    0 2px 8px rgba(24, 16, 12, 0.78);
+}
+
+/* Cozy Alpine Cedar & Snow-Rim Surfaces (zero backdrop-blur over WebGL) */
+.lodge-panel {
+  background-color: rgba(42, 30, 23, 0.88);
+  border-color: rgba(235, 185, 110, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 231, 0.2),
+    0 8px 22px rgba(20, 14, 10, 0.38);
+}
+
+.lodge-modal {
+  background-color: rgba(38, 27, 21, 0.94);
+  border-color: rgba(235, 185, 110, 0.68);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 231, 0.24),
+    0 22px 54px rgba(18, 12, 8, 0.65);
+}
+
+.lodge-divider {
+  border-color: rgba(255, 245, 224, 0.14);
+}
+
+.btn-plow-primary {
+  background-color: #c83e31;
+  border-color: #fde68a;
+  color: #fffbeb;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 3px 0 #7f2017,
+    0 8px 18px rgba(28, 16, 12, 0.36);
+}
+
+.btn-plow-primary:hover {
+  background-color: #d84b3d;
+}
+
+.btn-plow-primary:active {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 1px 0 #7f2017,
+    0 4px 10px rgba(28, 16, 12, 0.32);
+}
+
+.btn-cedar {
+  background-color: rgba(58, 41, 31, 0.9);
+  border-color: rgba(232, 184, 109, 0.65);
+  color: #fef3c7;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 231, 0.2),
+    0 3px 0 rgba(28, 18, 12, 0.92),
+    0 6px 14px rgba(20, 14, 10, 0.3);
+}
+
+.btn-cedar:hover {
+  background-color: rgba(74, 52, 39, 0.94);
+}
+
+.btn-frost {
+  background-color: rgba(29, 63, 84, 0.88);
+  border-color: rgba(147, 213, 250, 0.7);
+  color: #f0f9ff;
+  box-shadow:
+    inset 0 1px 0 rgba(224, 242, 254, 0.26),
+    0 3px 0 rgba(15, 36, 51, 0.92),
+    0 6px 14px rgba(15, 28, 40, 0.3);
+}
+
+.btn-frost:hover {
+  background-color: rgba(36, 78, 103, 0.94);
+}
+
+.btn-pine {
+  background-color: rgba(28, 72, 56, 0.88);
+  border-color: rgba(110, 231, 183, 0.68);
+  color: #ecfdf5;
+  box-shadow:
+    inset 0 1px 0 rgba(209, 250, 229, 0.24),
+    0 3px 0 rgba(14, 43, 33, 0.92),
+    0 6px 14px rgba(14, 32, 24, 0.3);
+}
+
+.btn-pine:hover {
+  background-color: rgba(35, 90, 70, 0.94);
+}

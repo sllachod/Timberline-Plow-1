@@ -76,6 +76,8 @@ export interface ObstacleDef {
   variant: number;
   destructible: boolean;
   destroyed?: boolean;
+  hp?: number;
+  maxHp?: number;
   chunkIndex?: number;
 }
 

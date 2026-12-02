@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CozyAudioEngine } from './audio/synth';
 import { GameHud } from './components/GameHud';
+import { HowToPlayModal } from './components/HowToPlayModal';
 import { LevelSelectModal } from './components/LevelSelectModal';
 import type { MobileControlMode } from './components/MobileControls';
 import { StatusModal } from './components/StatusModal';
@@ -98,11 +99,15 @@ export default function App() {
   });
   const [levelSelectOpen, setLevelSelectOpen] = useState(false);
   const [vehicleSelectOpen, setVehicleSelectOpen] = useState(false);
+  const [howToPlayOpen, setHowToPlayOpen] = useState(false);
   const [stageCatalog, setStageCatalog] = useState<StageSummaryItem[]>([]);
   const levelSelectOpenRef = useRef(false);
   levelSelectOpenRef.current = levelSelectOpen;
   const vehicleSelectOpenRef = useRef(false);
   vehicleSelectOpenRef.current = vehicleSelectOpen;
+  const howToPlayOpenRef = useRef(false);
+  howToPlayOpenRef.current = howToPlayOpen;
+  const resumeAfterHelpRef = useRef(false);
 
   useEffect(() => {
     const onResize = () => {
@@ -156,6 +161,18 @@ export default function App() {
       const w = worldRef.current;
       if (!w) return;
       const snap = w.getSnapshot();
+
+      if (howToPlayOpenRef.current) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          setHowToPlayOpen(false);
+          if (resumeAfterHelpRef.current && snap.phase === 'paused') {
+            resumeAfterHelpRef.current = false;
+            w.togglePause();
+          }
+        }
+        return;
+      }
 
       if (snap.phase === 'title') {
         if (levelSelectOpenRef.current || vehicleSelectOpenRef.current) {
@@ -316,6 +333,28 @@ export default function App() {
     setLevelSelectOpen(false);
     setVehicleSelectOpen(true);
   };
+  const handleOpenHowToPlay = () => {
+    setLevelSelectOpen(false);
+    setVehicleSelectOpen(false);
+    const snap = worldRef.current?.getSnapshot();
+    if (snap?.phase === 'playing') {
+      resumeAfterHelpRef.current = true;
+      worldRef.current?.togglePause();
+    } else {
+      resumeAfterHelpRef.current = false;
+    }
+    setHowToPlayOpen(true);
+  };
+  const handleCloseHowToPlay = () => {
+    setHowToPlayOpen(false);
+    const snap = worldRef.current?.getSnapshot();
+    if (resumeAfterHelpRef.current && snap?.phase === 'paused') {
+      resumeAfterHelpRef.current = false;
+      worldRef.current?.togglePause();
+    } else {
+      resumeAfterHelpRef.current = false;
+    }
+  };
   const handleSelectVehicle = (id: VehicleId) => {
     worldRef.current?.setVehicle(id);
   };
@@ -379,6 +418,7 @@ export default function App() {
           onStartRescue={handleStartRescue}
           onOpenLevelSelect={handleOpenLevelSelect}
           onOpenVehicleSelect={handleOpenVehicleSelect}
+          onOpenHowToPlay={handleOpenHowToPlay}
         />
       )}
 
@@ -418,17 +458,26 @@ export default function App() {
           onTogglePause={handleTogglePause}
           onRestart={handleRestart}
           onHonk={handleHonk}
+          onOpenHowToPlay={handleOpenHowToPlay}
           onTouchControl={handleTouchControl}
           onAnalogControl={handleAnalogControl}
         />
       )}
 
-      <StatusModal
-        hud={hud}
-        onResume={handleTogglePause}
-        onRestart={handleRestart}
-        onNextStage={handleNextStage}
-        onReturnToTitle={handleReturnToTitle}
+      {!howToPlayOpen && (
+        <StatusModal
+          hud={hud}
+          onResume={handleTogglePause}
+          onRestart={handleRestart}
+          onNextStage={handleNextStage}
+          onReturnToTitle={handleReturnToTitle}
+        />
+      )}
+
+      <HowToPlayModal
+        open={howToPlayOpen}
+        isMobileLayout={viewport.isMobileLayout}
+        onClose={handleCloseHowToPlay}
       />
     </main>
   );

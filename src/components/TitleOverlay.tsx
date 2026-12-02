@@ -9,6 +9,7 @@ interface TitleOverlayProps {
   onStartRescue: () => void;
   onOpenLevelSelect: () => void;
   onOpenVehicleSelect: () => void;
+  onOpenHowToPlay: () => void;
 }
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
@@ -20,6 +21,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   onStartRescue,
   onOpenLevelSelect,
   onOpenVehicleSelect,
+  onOpenHowToPlay,
 }) => {
   return (
     <div
@@ -152,6 +154,18 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             className="btn-pine font-display cursor-pointer whitespace-nowrap shrink-0 rounded-lg border px-3 sm:px-3.5 py-1.5 text-xs sm:text-sm font-bold transition-transform duration-150 hover:-translate-y-0.5 active:translate-y-0.5"
           >
             Rescate Infinito
+          </button>
+
+          <button
+            type="button"
+            data-testid="open-how-to-play"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenHowToPlay();
+            }}
+            className="btn-cedar font-display cursor-pointer whitespace-nowrap shrink-0 rounded-lg border px-3 sm:px-3.5 py-1.5 text-xs sm:text-sm font-bold transition-transform duration-150 hover:-translate-y-0.5 active:translate-y-0.5"
+          >
+            Cómo Jugar
           </button>
         </div>
       </div>

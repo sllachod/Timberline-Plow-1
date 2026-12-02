@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { CozyAudioEngine } from '../audio/synth';
 import {
-  applyCabinCollisionPenalty,
   applyCarCollisionPenalty,
   applyDestructionPenalty,
   buildEndlessStage,
@@ -18,6 +17,7 @@ import {
   computeStats,
   createInitialCombo,
   createInitialUpgrades,
+  damageCabinObstacle,
   type DaylightCycleState,
   type DynamicWeatherState,
   generateRescueChunk,
@@ -1674,27 +1674,81 @@ export class SnowWorld {
     }
 
     if (resolved.hitCabin && this.cabinHitCooldown <= 0 && Math.abs(this.truckSpeed) > 1.4) {
-      this.cabinHitCooldown = 1.15;
+      const cabin = resolved.hitCabin;
+      this.cabinHitCooldown = 0.68;
       this.truckSpeed *= -0.35;
       this.truckLateralSpeed *= 0.2;
-      this.trauma = Math.min(1, this.trauma + 0.38);
-      this.audio.playPropImpact(
-        'cabin',
-        { x: resolved.hitCabin.x, y: 1.2, z: resolved.hitCabin.z },
-        impactSpeed,
-      );
-      const pen = applyCabinCollisionPenalty(this.score, impactSpeed);
-      this.score = pen.score;
+
+      const cabinHit = damageCabinObstacle(cabin, impactSpeed, this.score, this.combo);
+      this.score = cabinHit.score;
+      this.combo = cabinHit.combo;
+
       let damageMsg = '';
       if (this.gameMode !== 'campaign') {
         const dmg = computeCollisionVehicleDamage('cabin', impactSpeed);
         this.vehicleHealth = Math.max(0, this.vehicleHealth - dmg);
-        damageMsg = ` · -${dmg}% integridad`;
+        damageMsg = ` · -${dmg}% integ.`;
       }
-      this.lastEventBanner = pen.isHighSpeed
-        ? `¡Choque veloz con cabaña! Vecino furioso: -${pen.pointsLost} pts${damageMsg}`
-        : `¡Vecino molesto! -${pen.pointsLost} pts${damageMsg}`;
-      this.bannerTimer = 2.5;
+
+      if (cabinHit.destroyed) {
+        this.hitstopTimer = 0.065;
+        this.trauma = Math.min(1, this.trauma + 0.62);
+        this.audio.playCrash();
+        this.audio.playPropImpact(
+          'cabin',
+          { x: cabin.x, y: 1.4, z: cabin.z },
+          Math.max(impactSpeed, 9.5),
+        );
+        const mesh = this.obstacleMeshes.get(cabin.id);
+        if (mesh) {
+          this.fallingProps.push({
+            mesh,
+            vx: fwdX * 3.2 + (Math.random() - 0.5) * 2.2,
+            vy: 3.4,
+            vz: fwdZ * 3.2 + (Math.random() - 0.5) * 2.2,
+            spinX: (Math.random() - 0.5) * 5.2,
+            spinZ: (Math.random() - 0.5) * 5.2,
+            life: 0,
+          });
+        }
+        this.spawnBurst(cabin.x, 1.4, cabin.z, 32, 2);
+        this.spawnBurst(cabin.x, 2.0, cabin.z, 16, 1);
+        this.lastEventBanner = `¡Cabaña destruida! -${cabinHit.pointsLost} pts${damageMsg}`;
+        this.bannerTimer = 2.8;
+
+        if (this.gameMode === 'campaign') {
+          const destCheck = getDestructionProgress(this.stage.obstacles);
+          if (destCheck.destructionPercent >= this.stage.maxDestructionPercent) {
+            this.truckX = resolved.x;
+            this.truckZ = resolved.z;
+            this.truckRig.root.position.set(this.truckX, 0, this.truckZ);
+            this.phase = 'gameover';
+            this.outcome = 'defeat';
+            this.defeatReason = 'destruction';
+            this.saveStageRecord(false);
+            document.body.dataset.state = 'gameover';
+            this.audio.silenceLoops();
+            this.audio.playDefeat();
+            this.clearHeldInputs();
+            this.emitHud();
+            return;
+          }
+        }
+      } else {
+        this.trauma = Math.min(1, this.trauma + 0.38);
+        this.audio.playPropImpact(
+          'cabin',
+          { x: cabin.x, y: 1.2, z: cabin.z },
+          impactSpeed,
+        );
+        this.applyCabinDamageVisual(cabin.id, cabinHit.hpPercent / 100);
+        this.spawnBurst(cabin.x, 1.35, cabin.z, 14, 2);
+        this.lastEventBanner = cabinHit.isHighSpeed
+          ? `¡Fuerte choque con cabaña (${cabinHit.hpPercent}% vida)! -${cabinHit.pointsLost} pts${damageMsg}`
+          : `¡Cabaña dañada (${cabinHit.hpPercent}% vida)! -${cabinHit.pointsLost} pts${damageMsg}`;
+        this.bannerTimer = 2.5;
+      }
+
       if (this.gameMode !== 'campaign' && this.vehicleHealth <= 0) {
         this.truckX = resolved.x;
         this.truckZ = resolved.z;
@@ -2249,6 +2303,29 @@ export class SnowWorld {
         this.fallingProps.splice(i, 1);
       }
     }
+  }
+
+  private applyCabinDamageVisual(cabinId: string, hpRatio: number): void {
+    const mesh = this.obstacleMeshes.get(cabinId);
+    if (!mesh) return;
+    const damageFactor = Math.max(0, Math.min(1, 1 - hpRatio));
+    const tiltDir = (cabinId.charCodeAt(cabinId.length - 1) % 2 === 0 ? 1 : -1);
+    mesh.rotation.z = tiltDir * damageFactor * 0.14;
+    mesh.rotation.x = -damageFactor * 0.08;
+    const shade = 1 - damageFactor * 0.42;
+    mesh.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const mat = (child as THREE.Mesh).material;
+        if (mat instanceof THREE.MeshStandardMaterial && mat.name !== 'night-emissive') {
+          mat.color.multiplyScalar(0.86);
+          mat.roughness = Math.min(1, mat.roughness + 0.05);
+          if (shade < 0.72) {
+            mat.emissive.setHex(0x2b1208);
+            mat.emissiveIntensity = 0.15;
+          }
+        }
+      }
+    });
   }
 
   private updateParticles(dt: number): void {

@@ -19,6 +19,7 @@ interface GameHudProps {
   onTogglePause: () => void;
   onRestart: () => void;
   onHonk: () => void;
+  onOpenHowToPlay: () => void;
   onTouchControl: (key: 'up' | 'down' | 'left' | 'right' | 'boost', isDown: boolean) => void;
   onAnalogControl: (throttle: number, steerInput: number) => void;
 }
@@ -198,6 +199,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onTogglePause,
   onRestart,
   onHonk,
+  onOpenHowToPlay,
   onTouchControl,
   onAnalogControl,
 }) => {
@@ -656,10 +658,25 @@ export const GameHud: React.FC<GameHudProps> = ({
             <div
               className={`pointer-events-auto shrink-0 ${
                 isMobileLayout && !isLandscapeCompact
-                  ? 'grid grid-cols-3 gap-1'
+                  ? 'grid grid-cols-4 gap-1'
                   : 'flex items-center gap-1'
               }`}
             >
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="hud-how-to-play"
+              aria-label="Cómo Jugar"
+              title="Cómo Jugar"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenHowToPlay();
+              }}
+              className="btn-cedar flex h-7 w-7 sm:h-8 sm:w-8 lg:h-9 lg:w-9 cursor-pointer items-center justify-center rounded-lg border font-display text-xs sm:text-sm font-bold text-[#fde68a] transition-transform hover:-translate-y-0.5"
+            >
+              ?
+            </button>
+
             <button
               type="button"
               tabIndex={-1}

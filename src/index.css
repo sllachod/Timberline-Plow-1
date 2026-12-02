@@ -52,6 +52,8 @@
 }
 
 .lodge-modal {
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
   background-color: rgba(38, 27, 21, 0.94);
   border-color: rgba(235, 185, 110, 0.68);
   box-shadow:

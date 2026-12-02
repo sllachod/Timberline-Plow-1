@@ -6,7 +6,9 @@ import {
   applyDestructionPenalty,
   buildEndlessStage,
   buildStage,
+  CABIN_DESTROY_SCORE_PENALTY,
   CABIN_HIT_SCORE_PENALTY,
+  CABIN_MAX_HP,
   canAffordUpgrade,
   CAR_HIT_SCORE_PENALTY,
   computeCollisionVehicleDamage,
@@ -22,6 +24,7 @@ import {
   computeSteeringWheelInput,
   createInitialCombo,
   createInitialUpgrades,
+  damageCabinObstacle,
   DESTRUCTION_SCORE_PENALTY,
   generateRescueChunk,
   getDestructionProgress,
@@ -684,5 +687,53 @@ test('infinite rescue road generates contiguous chunks with alternating car and 
   }
 });
 
+test('cabins have HP, degrade across repeated hits, collapse at 0 HP, and lower stars & increase destruction', () => {
+  const stage = buildStage(0);
+  const cabin = stage.obstacles.find((o) => o.kind === 'cabin');
+  assert.ok(cabin, 'Stage 0 should contain cabins');
+  assert.equal(cabin.hp, CABIN_MAX_HP);
+  assert.equal(cabin.maxHp, CABIN_MAX_HP);
+  assert.equal(cabin.destroyed, false);
 
+  let combo = {
+    streak: 30,
+    multiplier: 5,
+    timer: 2.5,
+    maxTimer: 3.4,
+    bestMultiplier: 5,
+  };
+  let score = 2000;
 
+  // First moderate hit damages cabin without destroying it
+  const hit1 = damageCabinObstacle(cabin, 4.0, score, combo);
+  assert.equal(hit1.destroyed, false);
+  assert.ok(hit1.remainingHp > 0 && hit1.remainingHp < CABIN_MAX_HP);
+  assert.equal(cabin.destroyed, false);
+  assert.equal(hit1.pointsLost, CABIN_HIT_SCORE_PENALTY);
+  score = hit1.score;
+  combo = hit1.combo;
+
+  // Subsequent high-speed hits bring HP down to 0 and collapse the cabin
+  let finalHit = hit1;
+  for (let i = 0; i < 4 && !finalHit.destroyed; i++) {
+    finalHit = damageCabinObstacle(cabin, 9.5, score, combo);
+    score = finalHit.score;
+    combo = finalHit.combo;
+  }
+
+  assert.equal(finalHit.destroyed, true);
+  assert.equal(finalHit.remainingHp, 0);
+  assert.equal(cabin.destroyed, true);
+  assert.ok(finalHit.pointsLost >= CABIN_DESTROY_SCORE_PENALTY);
+  assert.equal(finalHit.combo.multiplier, 1);
+  assert.equal(finalHit.combo.streak, 0);
+
+  // Collapsed cabin counts toward urban destruction and drops star rating
+  const destAfterOne = getDestructionProgress(stage.obstacles);
+  assert.ok(destAfterOne.destructionPercent > 5);
+  assert.ok(computeStarRating(destAfterOne.destructionPercent, stage.maxDestructionPercent, false) < 3);
+
+  // Once destroyed, player passes through the collapsed cabin footprint
+  const postHit = resolveObstacleCollisions(cabin.x, cabin.z, 1.12, stage.obstacles, 22);
+  assert.equal(postHit.hitCabin, null);
+});

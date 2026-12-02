@@ -23,6 +23,8 @@ export const CELL_SIZE = 1.45;
 export const HALF_WORLD = (GRID_SIZE * CELL_SIZE) / 2;
 export const DESTRUCTION_SCORE_PENALTY = 120;
 export const CABIN_HIT_SCORE_PENALTY = 180;
+export const CABIN_DESTROY_SCORE_PENALTY = 420;
+export const CABIN_MAX_HP = 100;
 export const CAR_HIT_SCORE_PENALTY = 160;
 export const HIGH_SPEED_COLLISION_THRESHOLD = 6.5;
 export const MAX_DESTRUCTION_PERCENT = 30;
@@ -253,6 +255,9 @@ export function buildStage(stageIndex: number): StageDef {
         scale: 1,
         variant,
         destructible: false,
+        destroyed: false,
+        hp: CABIN_MAX_HP,
+        maxHp: CABIN_MAX_HP,
       });
     });
 
@@ -345,6 +350,9 @@ export function buildStage(stageIndex: number): StageDef {
         scale: 1,
         variant,
         destructible: false,
+        destroyed: false,
+        hp: CABIN_MAX_HP,
+        maxHp: CABIN_MAX_HP,
       });
     });
 
@@ -434,6 +442,9 @@ export function buildStage(stageIndex: number): StageDef {
         scale: 1,
         variant,
         destructible: false,
+        destroyed: false,
+        hp: CABIN_MAX_HP,
+        maxHp: CABIN_MAX_HP,
       });
     });
 
@@ -816,6 +827,72 @@ export function computeCollisionVehicleDamage(
   return Math.max(4, Math.round(baseDamage * speedScale));
 }
 
+export function damageCabinObstacle(
+  cabin: ObstacleDef,
+  impactSpeed: number,
+  score: number,
+  combo: ComboState,
+): {
+  damage: number;
+  remainingHp: number;
+  maxHp: number;
+  hpPercent: number;
+  destroyed: boolean;
+  score: number;
+  combo: ComboState;
+  pointsLost: number;
+  isHighSpeed: boolean;
+} {
+  const maxHp = Math.max(1, cabin.maxHp ?? CABIN_MAX_HP);
+  const currentHp = cabin.hp ?? maxHp;
+  const absSpeed = Math.abs(impactSpeed);
+  const damage =
+    absSpeed >= HIGH_SPEED_COLLISION_THRESHOLD
+      ? Math.min(58, Math.round(38 + (absSpeed - HIGH_SPEED_COLLISION_THRESHOLD) * 3.5))
+      : Math.max(24, Math.round(24 + absSpeed * 2.2));
+
+  const remainingHp = Math.max(0, currentHp - damage);
+  cabin.hp = remainingHp;
+  const hpPercent = Math.round((remainingHp / maxHp) * 100);
+
+  if (remainingHp <= 0) {
+    cabin.destroyed = true;
+    const scaled = computeSpeedCollisionPenalty(CABIN_DESTROY_SCORE_PENALTY, impactSpeed);
+    const nextScore = Math.max(0, score - scaled.pointsLost);
+    const resetCombo: ComboState = {
+      streak: 0,
+      multiplier: 1,
+      timer: 0,
+      maxTimer: combo.maxTimer,
+      bestMultiplier: combo.bestMultiplier,
+    };
+    return {
+      damage,
+      remainingHp: 0,
+      maxHp,
+      hpPercent: 0,
+      destroyed: true,
+      score: nextScore,
+      combo: resetCombo,
+      pointsLost: scaled.pointsLost,
+      isHighSpeed: scaled.isHighSpeed,
+    };
+  }
+
+  const pen = applyCabinCollisionPenalty(score, impactSpeed);
+  return {
+    damage,
+    remainingHp,
+    maxHp,
+    hpPercent,
+    destroyed: false,
+    score: pen.score,
+    combo,
+    pointsLost: pen.pointsLost,
+    isHighSpeed: pen.isHighSpeed,
+  };
+}
+
 export function getDestructionProgress(obstacles: ObstacleDef[]): {
   destroyedCount: number;
   totalDestructible: number;
@@ -823,16 +900,24 @@ export function getDestructionProgress(obstacles: ObstacleDef[]): {
 } {
   let totalDestructible = 0;
   let destroyedCount = 0;
+  let totalWeight = 0;
+  let destroyedWeight = 0;
   for (let i = 0; i < obstacles.length; i++) {
     const obs = obstacles[i];
-    if (!obs.destructible) continue;
+    const isMultiHitCabin = obs.kind === 'cabin' && (obs.maxHp ?? 0) > 0;
+    if (!obs.destructible && !isMultiHitCabin) continue;
+    const weight = isMultiHitCabin ? 12 : 1;
     totalDestructible++;
-    if (obs.destroyed) destroyedCount++;
+    totalWeight += weight;
+    if (obs.destroyed) {
+      destroyedCount++;
+      destroyedWeight += weight;
+    }
   }
-  if (totalDestructible === 0) {
+  if (totalWeight === 0) {
     return { destroyedCount: 0, totalDestructible: 0, destructionPercent: 0 };
   }
-  const destructionPercent = Math.round((destroyedCount / totalDestructible) * 100);
+  const destructionPercent = Math.round((destroyedWeight / totalWeight) * 100);
   return { destroyedCount, totalDestructible, destructionPercent };
 }
 
@@ -1780,6 +1865,9 @@ export function buildEndlessStage(): StageDef {
       scale: 1,
       variant,
       destructible: false,
+      destroyed: false,
+      hp: CABIN_MAX_HP,
+      maxHp: CABIN_MAX_HP,
     });
   });
 
@@ -2057,6 +2145,9 @@ export function generateRescueChunk(
       scale: 0.96,
       variant: chunkIndex % 2,
       destructible: false,
+      destroyed: false,
+      hp: CABIN_MAX_HP,
+      maxHp: CABIN_MAX_HP,
       chunkIndex,
     });
     if (missionKind === 'cabin') {

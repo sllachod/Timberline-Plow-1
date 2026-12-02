@@ -122,6 +122,7 @@ export function computeStats(
     comboDuration: 3.4 + upgrades.thermos * 1.15,
     coinMultiplier: 1 + upgrades.thermos * 0.28,
     deepSnowBreaker: false,
+    weakPlow: false,
   };
 
   if (vehicleId === 'snowmobile') {
@@ -133,6 +134,7 @@ export function computeStats(
       accel: base.accel * 1.28,
       turnSpeed: base.turnSpeed * 1.24,
       boostMultiplier: base.boostMultiplier * 1.08,
+      weakPlow: true,
     };
   }
 
@@ -303,6 +305,9 @@ function addIcePatchCoords(
       x: pos.x,
       z: pos.z,
       radius,
+      hp: 3,
+      maxHp: 3,
+      cleared: false,
     });
   });
 }
@@ -1369,6 +1374,7 @@ export function sweepSnowCells(
   stats: TruckStats,
   comboMultiplier: number,
   heaterLevel: number,
+  weakPlowCanCut = true,
 ): PlowSweepResult {
   const fwdX = Math.sin(truckYaw);
   const fwdZ = Math.cos(truckYaw);
@@ -1412,10 +1418,18 @@ export function sweepSnowCells(
 
     if (!inBlade && !inHeatAura) continue;
 
+    // Snowmobile skims over medium/deep snow unless melted by Borde Térmico, and struggles to shave light snow
+    if (stats.weakPlow && !inHeatAura) {
+      if (cell.depth >= 2) continue;
+      if (!weakPlowCanCut) continue;
+    }
+
     const baseBladePower = 1 + (heaterLevel >= 2 ? 1 : 0) + (heaterLevel >= 4 ? 1 : 0);
     const clearPower = inBlade
       ? stats.deepSnowBreaker
         ? Math.max(3, baseBladePower)
+        : stats.weakPlow
+        ? 1
         : baseBladePower
       : 1;
     cell.depth = Math.max(0, cell.depth - clearPower);
@@ -2050,16 +2064,17 @@ export const VEHICLE_DEFS: VehicleDef[] = [
     canPivotInPlace: true,
     unlockCost: 0,
     hasSpecialBeam: true,
-    traits: ['Gira en su propio eje', 'Rayo abductor [F] limpia área', 'Propulsores de iones'],
+    traits: ['Gira en su propio eje', 'Flota inmune al atasco', 'Rayo abductor [F] limpia área'],
   },
   {
     id: 'snowmobile',
     name: 'Motonieve Turbo',
-    tagline: 'Ligera y veloz para esquivar autos varados y encadenar rachas rápidas.',
+    tagline: 'Ligera y veloz: pasa por encima de la nieve profunda, pero sufre en reversa.',
     handlingBadge: 'Ultra Ágil',
     canPivotInPlace: false,
     unlockCost: 80,
-    traits: ['+26% velocidad máxima', 'Giro rápido entre farolas', 'Pala compacta de precisión'],
+    weakPlow: true,
+    traits: ['+26% velocidad máxima', 'Pasa sobre la nieve sin apenas limpiarla', 'Reversa en nieve la atasca rápido'],
   },
   {
     id: 'crawler',
@@ -2081,6 +2096,7 @@ export function getVehicleDef(id: VehicleId): VehicleDef {
 export function isOnBlackIce(x: number, z: number, icePatches: IcePatchDef[]): boolean {
   for (let i = 0; i < icePatches.length; i++) {
     const patch = icePatches[i];
+    if (patch.cleared) continue;
     const dx = x - patch.x;
     const dz = z - patch.z;
     if (dx * dx + dz * dz <= patch.radius * patch.radius) {
@@ -2088,6 +2104,98 @@ export function isOnBlackIce(x: number, z: number, icePatches: IcePatchDef[]): b
     }
   }
   return false;
+}
+
+export interface BlackIceHitResult {
+  hitPatches: IcePatchDef[];
+  clearedPatches: IcePatchDef[];
+  vehicleDamage: number;
+  scoreDelta: number;
+  coinsEarned: number;
+  speedScale: number;
+  immuneVehicle: boolean;
+}
+
+export function sweepBlackIcePatches(
+  icePatches: IcePatchDef[],
+  truckX: number,
+  truckZ: number,
+  truckYaw: number,
+  stats: TruckStats,
+  vehicleId: VehicleId,
+  heaterLevel: number,
+): BlackIceHitResult {
+  const def = getVehicleDef(vehicleId);
+  const immuneVehicle = Boolean(def.iceImmune);
+  const fwdX = Math.sin(truckYaw);
+  const fwdZ = Math.cos(truckYaw);
+  const bladeX = truckX + fwdX * 1.48;
+  const bladeZ = truckZ + fwdZ * 1.48;
+
+  const hitPatches: IcePatchDef[] = [];
+  const clearedPatches: IcePatchDef[] = [];
+  const reachMargin = Math.max(0.7, stats.bladeHalfWidth * 0.38);
+
+  for (let i = 0; i < icePatches.length; i++) {
+    const patch = icePatches[i];
+    if (patch.cleared) continue;
+
+    const dxCenter = patch.x - truckX;
+    const dzCenter = patch.z - truckZ;
+    const dxBlade = patch.x - bladeX;
+    const dzBlade = patch.z - bladeZ;
+    const hitRadius = patch.radius + reachMargin;
+    const hitDistSq = hitRadius * hitRadius;
+
+    if (
+      dxCenter * dxCenter + dzCenter * dzCenter > hitDistSq &&
+      dxBlade * dxBlade + dzBlade * dzBlade > hitDistSq
+    ) {
+      continue;
+    }
+
+    const maxHp = Math.max(1, patch.maxHp ?? 3);
+    patch.maxHp = maxHp;
+    const curHp = patch.hp ?? maxHp;
+    const hitPower = immuneVehicle ? 2 : 1 + (heaterLevel >= 3 ? 1 : 0);
+    const nextHp = Math.max(0, curHp - hitPower);
+    patch.hp = nextHp;
+    hitPatches.push(patch);
+
+    if (nextHp <= 0) {
+      patch.cleared = true;
+      clearedPatches.push(patch);
+    }
+  }
+
+  if (hitPatches.length === 0) {
+    return {
+      hitPatches,
+      clearedPatches,
+      vehicleDamage: 0,
+      scoreDelta: 0,
+      coinsEarned: 0,
+      speedScale: 1,
+      immuneVehicle,
+    };
+  }
+
+  const unbrokeHits = hitPatches.length - clearedPatches.length;
+  const vehicleDamage = immuneVehicle ? 0 : Math.min(8, hitPatches.length * 4);
+  const scoreDelta =
+    clearedPatches.length * 110 - (immuneVehicle ? 0 : unbrokeHits * 25);
+  const coinsEarned = Math.round(clearedPatches.length * 8 * stats.coinMultiplier);
+  const speedScale = immuneVehicle ? 0.9 : 0.62;
+
+  return {
+    hitPatches,
+    clearedPatches,
+    vehicleDamage,
+    scoreDelta,
+    coinsEarned,
+    speedScale,
+    immuneVehicle,
+  };
 }
 
 export function computeEffectiveGrip(
@@ -2217,6 +2325,7 @@ export function buildRadarSnapshot(
 
   for (let i = 0; i < icePatches.length; i++) {
     const ice = icePatches[i];
+    if (ice.cleared) continue;
     if (Math.abs(ice.x - centerX) > limit || Math.abs(ice.z - centerZ) > limit) continue;
     dots.push({
       x: ice.x,
@@ -2407,6 +2516,49 @@ export function computeJoystickAxes(
   };
 }
 
+export function stepSteeringWheelAngle(
+  currentDegrees: number,
+  prevPointerAngleRad: number | null,
+  dxFromCenter: number,
+  dyFromCenter: number,
+  deadzoneDeg = 8,
+  minHubRadiusPx = 10,
+): {
+  wheelDegrees: number;
+  steerInput: number;
+  pointerAngleRad: number | null;
+} {
+  const dist = Math.hypot(dxFromCenter, dyFromCenter);
+  let nextDegrees = clampVal(currentDegrees, -360, 360);
+  let nextAngleRad = prevPointerAngleRad;
+
+  if (dist >= minHubRadiusPx) {
+    const angleRad = Math.atan2(dyFromCenter, dxFromCenter);
+    if (prevPointerAngleRad !== null) {
+      // Unwrap shortest signed arc so crossing the +-PI seam never jumps or flips direction
+      const deltaRad = Math.atan2(
+        Math.sin(angleRad - prevPointerAngleRad),
+        Math.cos(angleRad - prevPointerAngleRad),
+      );
+      nextDegrees = clampVal(nextDegrees + (deltaRad * 180) / Math.PI, -360, 360);
+    }
+    nextAngleRad = angleRad;
+  }
+
+  let steerInput = 0;
+  if (Math.abs(nextDegrees) >= deadzoneDeg) {
+    const fullSteerDeg = 270;
+    const mag = Math.min(1, (Math.abs(nextDegrees) - deadzoneDeg) / (fullSteerDeg - deadzoneDeg));
+    steerInput = -Math.sign(nextDegrees) * mag;
+  }
+
+  return {
+    wheelDegrees: nextDegrees,
+    steerInput,
+    pointerAngleRad: nextAngleRad,
+  };
+}
+
 export function computeSteeringWheelInput(
   dx: number,
   maxDragPx: number,
@@ -2424,7 +2576,7 @@ export function computeSteeringWheelInput(
     Math.sign(ratio) * Math.min(1, (Math.abs(ratio) - deadzone) / (1 - deadzone));
   return {
     steerInput: -signedMag, // +1 left, -1 right
-    wheelDegrees: signedMag * 125, // visual wheel turns left (-) or right (+)
+    wheelDegrees: signedMag * 360, // full +-360 degree wheel travel
   };
 }
 
@@ -2692,37 +2844,62 @@ export interface StuckMeterInput {
   inSnowDepth: number; // 0 = cleared, 1..3 = snow depth under vehicle
   weatherIntensity: number; // 0..1
   heaterLevel: number;
-  isUfo: boolean;
+  vehicleId?: VehicleId;
+  isUfo?: boolean;
 }
 
 export function stepStuckMeter(
   currentStuckPercent: number,
   input: StuckMeterInput,
-): { stuckPercent: number; isBoggedDown: boolean } {
+): { stuckPercent: number; isBoggedDown: boolean; isReversingInSnow: boolean } {
+  const vehicleId: VehicleId = input.vehicleId ?? (input.isUfo ? 'ufo' : 'truck');
+  // UFO hovers above snowdrifts and never gets stuck
+  if (vehicleId === 'ufo') {
+    return {
+      stuckPercent: 0,
+      isBoggedDown: false,
+      isReversingInSnow: false,
+    };
+  }
+
   const dt = Math.max(0.0001, Math.min(0.05, input.dt));
   const absSpeed = Math.abs(input.speed);
+  const isReversingInSnow =
+    input.inSnowDepth >= 1 && (input.speed < -0.35 || input.throttle < -0.15);
   const deepEnough =
     input.inSnowDepth >= 2 || (input.inSnowDepth >= 1 && input.weatherIntensity >= 0.65);
 
-  const isBoggedDown = deepEnough && absSpeed < 2.35 && !input.isBoosting;
+  const isForwardStalled = deepEnough && absSpeed < 2.35 && !input.isBoosting;
+  const isBoggedDown = isReversingInSnow || isForwardStalled;
 
   let next = currentStuckPercent;
   if (isBoggedDown) {
-    const baseRate = input.inSnowDepth >= 3 ? 28 : input.inSnowDepth === 2 ? 19 : 13;
+    const baseRate = input.inSnowDepth >= 3 ? 28 : input.inSnowDepth === 2 ? 20 : 15;
+    const reverseScale = isReversingInSnow ? 1.55 : 1.0;
+    const vehicleBuildScale =
+      vehicleId === 'snowmobile' ? 1.65 : vehicleId === 'crawler' ? 0.42 : 1.0;
     const stormScale = 1 + input.weatherIntensity * 0.45;
     const heaterMitigation = 1 - Math.min(0.45, input.heaterLevel * 0.11);
-    const ufoMitigation = input.isUfo ? 0.84 : 1.0;
-    const activeEffortScale = Math.abs(input.throttle) > 0.2 ? 0.82 : 0.68;
-    const fillRate = baseRate * stormScale * heaterMitigation * ufoMitigation * activeEffortScale;
+    const activeEffortScale = Math.abs(input.throttle) > 0.2 ? 0.88 : 0.72;
+    const fillRate =
+      baseRate *
+      reverseScale *
+      vehicleBuildScale *
+      stormScale *
+      heaterMitigation *
+      activeEffortScale;
     next += fillRate * dt;
   } else {
-    const drainRate = input.isBoosting ? 85 : absSpeed >= 2.6 ? 42 : 24;
-    next -= drainRate * dt;
+    const baseDrain = input.isBoosting ? 90 : input.speed >= 2.2 ? 46 : input.throttle > 0.1 ? 30 : 22;
+    const vehicleEscapeScale =
+      vehicleId === 'snowmobile' ? 0.34 : vehicleId === 'crawler' ? 1.65 : 1.38;
+    next -= baseDrain * vehicleEscapeScale * dt;
   }
 
   return {
     stuckPercent: clampVal(next, 0, 100),
     isBoggedDown,
+    isReversingInSnow,
   };
 }
 
@@ -3013,6 +3190,9 @@ export function generateRescueChunk(
         x: ix,
         z: iz,
         radius: 1.9,
+        hp: 3,
+        maxHp: 3,
+        cleared: false,
         chunkIndex,
       });
     }

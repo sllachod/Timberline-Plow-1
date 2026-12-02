@@ -40,9 +40,11 @@ import {
   resolveObstacleCollisions,
   stepCombo,
   stepEndlessSnowRegrowth,
+  stepSteeringWheelAngle,
   stepStuckMeter,
   stepUfoPhysics,
   stepVehiclePhysics,
+  sweepBlackIcePatches,
   sweepSnowCells,
   VEHICLE_DEFS,
 } from './logic';
@@ -827,4 +829,177 @@ test('black ice slicks drop tire grip except on Crawler, UFO beam clears nearby 
   assert.ok(radar.dots.some((d) => d.kind === 'ice'));
   assert.ok(radar.dots.some((d) => d.kind === 'rescue'));
 });
+
+test('steering wheel rotates smoothly up to +-360 degrees across +-PI seam without jumping', () => {
+  // Start at top (0, -40) => -PI/2, drag clockwise through right (40,0), bottom (0,40), left (-40,0), past top again
+  let deg = 0;
+  let prevRad: number | null = null;
+  let steer = 0;
+  const steps = 16;
+  for (let i = 0; i <= steps; i++) {
+    const theta = -Math.PI / 2 + (i / steps) * (Math.PI * 1.9); // ~342 degrees clockwise
+    const res = stepSteeringWheelAngle(deg, prevRad, Math.cos(theta) * 42, Math.sin(theta) * 42);
+    deg = res.wheelDegrees;
+    prevRad = res.pointerAngleRad;
+    steer = res.steerInput;
+  }
+  assert.ok(deg > 320 && deg <= 360, `Expected near 342 deg clockwise rotation, got ${deg}`);
+  assert.equal(steer, -1, 'Clockwise wheel turn maps to full right steer (-1)');
+
+  // Further clockwise drag clamps cleanly at +360
+  const over = stepSteeringWheelAngle(355, 0, Math.cos(0.4) * 42, Math.sin(0.4) * 42);
+  assert.equal(over.wheelDegrees, 360);
+
+  // Near-center hub touch (< 10px) keeps angle steady without atan2 jitter
+  const hubHold = stepSteeringWheelAngle(-210, 1.2, 2, -3);
+  assert.equal(hubHold.wheelDegrees, -210);
+  assert.equal(hubHold.pointerAngleRad, 1.2);
+});
+
+test('black ice blocks resist clearing across hits, damage non-crawler vehicles, and clear from radar once shattered', () => {
+  const highway = buildStage(3);
+  const ice = highway.icePatches[0];
+  const truckStats = computeStats(createInitialUpgrades(), 'truck');
+  const crawlerStats = computeStats(createInitialUpgrades(), 'crawler');
+
+  // First scrape on Truck chips HP, deals minor damage, slows truck, and keeps patch active
+  const hit1 = sweepBlackIcePatches(highway.icePatches, ice.x, ice.z, 0, truckStats, 'truck', 0);
+  assert.equal(hit1.hitPatches.length, 1);
+  assert.equal(hit1.clearedPatches.length, 0);
+  assert.ok(hit1.vehicleDamage > 0);
+  assert.ok(hit1.scoreDelta < 0);
+  assert.ok(hit1.speedScale < 0.75);
+  assert.equal(isOnBlackIce(ice.x, ice.z, highway.icePatches), true);
+
+  // Crawler takes 0 damage and breaks remaining HP cleanly
+  const hit2 = sweepBlackIcePatches(highway.icePatches, ice.x, ice.z, 0, crawlerStats, 'crawler', 0);
+  assert.equal(hit2.vehicleDamage, 0);
+  assert.equal(hit2.clearedPatches.length, 1);
+  assert.ok(hit2.coinsEarned > 0);
+  assert.equal(isOnBlackIce(ice.x, ice.z, highway.icePatches), false);
+
+  const radarAfter = buildRadarSnapshot(
+    highway.snowCells,
+    highway.icePatches,
+    null,
+    highway.spawnX,
+    highway.spawnZ,
+    Math.PI,
+    0,
+    0,
+    24,
+  );
+  assert.ok(!radarAfter.dots.some((d) => d.kind === 'ice' && Math.hypot(d.x - ice.x, d.z - ice.z) < 0.1));
+});
+
+test('snowmobile skims over medium/deep snow and reverse-into-snow stuck system scales by vehicle', () => {
+  const snowStats = computeStats(createInitialUpgrades(), 'snowmobile');
+  assert.equal(snowStats.weakPlow, true);
+
+  const deepCell = {
+    index: 0,
+    gx: 0,
+    gz: 0,
+    x: 0,
+    z: 1.5,
+    initialDepth: 2,
+    depth: 2,
+    visualHeight: 0.5,
+    cleared: false,
+  };
+  const lightCell = {
+    index: 1,
+    gx: 1,
+    gz: 0,
+    x: 0.2,
+    z: 1.5,
+    initialDepth: 1,
+    depth: 1,
+    visualHeight: 0.36,
+    cleared: false,
+  };
+
+  // Throttled tick: snowmobile rides over both without clearing
+  const glideSweep = sweepSnowCells([deepCell, lightCell], 0, 0, 0, snowStats, 1, 0, false);
+  assert.equal(glideSweep.clearedCells.length, 0);
+  assert.equal(deepCell.depth, 2);
+  assert.equal(lightCell.depth, 1);
+
+  // Even on a shave tick, snowmobile leaves depth>=2 untouched and shaves only powder
+  const shaveSweep = sweepSnowCells([deepCell, lightCell], 0, 0, 0, snowStats, 1, 0, true);
+  assert.equal(deepCell.depth, 2);
+  assert.equal(lightCell.cleared, true);
+
+  // Reverse into snow: UFO stays 0%, Snowmobile gets stuck much faster & drains much slower than Truck
+  const ufoRev = stepStuckMeter(40, {
+    dt: 0.05,
+    speed: -2.0,
+    throttle: -1,
+    isBoosting: false,
+    inSnowDepth: 3,
+    weatherIntensity: 1,
+    heaterLevel: 0,
+    vehicleId: 'ufo',
+  });
+  assert.equal(ufoRev.stuckPercent, 0);
+  assert.equal(ufoRev.isReversingInSnow, false);
+
+  let snowStuck = 0;
+  let truckStuck = 0;
+  for (let i = 0; i < 20; i++) {
+    const sRes = stepStuckMeter(snowStuck, {
+      dt: 0.05,
+      speed: -1.4,
+      throttle: -1,
+      isBoosting: false,
+      inSnowDepth: 1,
+      weatherIntensity: 0,
+      heaterLevel: 0,
+      vehicleId: 'snowmobile',
+    });
+    assert.equal(sRes.isReversingInSnow, true);
+    snowStuck = sRes.stuckPercent;
+
+    const tRes = stepStuckMeter(truckStuck, {
+      dt: 0.05,
+      speed: -1.4,
+      throttle: -1,
+      isBoosting: false,
+      inSnowDepth: 1,
+      weatherIntensity: 0,
+      heaterLevel: 0,
+      vehicleId: 'truck',
+    });
+    truckStuck = tRes.stuckPercent;
+  }
+  assert.ok(snowStuck > truckStuck, `Snowmobile (${snowStuck}) should bog faster than Truck (${truckStuck})`);
+
+  // Escape forward: Truck recovers much faster than Snowmobile from the same 60% stuck
+  let snowEscape = 60;
+  let truckEscape = 60;
+  for (let i = 0; i < 15; i++) {
+    snowEscape = stepStuckMeter(snowEscape, {
+      dt: 0.05,
+      speed: 2.5,
+      throttle: 1,
+      isBoosting: false,
+      inSnowDepth: 0,
+      weatherIntensity: 0,
+      heaterLevel: 0,
+      vehicleId: 'snowmobile',
+    }).stuckPercent;
+    truckEscape = stepStuckMeter(truckEscape, {
+      dt: 0.05,
+      speed: 2.5,
+      throttle: 1,
+      isBoosting: false,
+      inSnowDepth: 0,
+      weatherIntensity: 0,
+      heaterLevel: 0,
+      vehicleId: 'truck',
+    }).stuckPercent;
+  }
+  assert.ok(truckEscape < snowEscape, `Truck (${truckEscape}) should escape faster than Snowmobile (${snowEscape})`);
+});
+
 

@@ -1469,30 +1469,32 @@ export function createRescueBeaconRing(): THREE.Group {
 export function createBlackIceMesh(radius: number): THREE.Group {
   const group = new THREE.Group();
 
+  const baseMat = new THREE.MeshPhysicalMaterial({
+    color: 0x0b1626,
+    roughness: 0.08,
+    metalness: 0.45,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    reflectivity: 1.0,
+    transparent: true,
+    opacity: 0.86,
+    depthWrite: false,
+  });
+
   const iceDisc = new THREE.Mesh(
-    new THREE.CircleGeometry(radius, 28).rotateX(-Math.PI / 2),
-    new THREE.MeshPhysicalMaterial({
-      color: 0x102136,
-      roughness: 0.06,
-      metalness: 0.42,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
-      reflectivity: 1.0,
-      transparent: true,
-      opacity: 0.84,
-      depthWrite: false,
-    }),
+    new THREE.CircleGeometry(radius, 24).rotateX(-Math.PI / 2),
+    baseMat,
   );
   iceDisc.position.y = 0.075;
   iceDisc.receiveShadow = true;
   group.add(iceDisc);
 
   const frostRim = new THREE.Mesh(
-    new THREE.RingGeometry(radius * 0.86, radius * 1.02, 28).rotateX(-Math.PI / 2),
+    new THREE.RingGeometry(radius * 0.84, radius * 1.02, 24).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({
-      color: 0x7dd3fc,
+      color: 0x60a5fa,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.44,
       side: THREE.DoubleSide,
       depthWrite: false,
     }),
@@ -1500,6 +1502,48 @@ export function createBlackIceMesh(radius: number): THREE.Group {
   frostRim.position.y = 0.08;
   group.add(frostRim);
 
+  // Dark frozen ice/snow blocks protruding above the road (chipped down across passes)
+  const blockCluster = new THREE.Group();
+  blockCluster.name = 'ice-blocks-cluster';
+  const darkBlockMat = new THREE.MeshPhysicalMaterial({
+    color: 0x102238,
+    emissive: 0x071324,
+    emissiveIntensity: 0.35,
+    roughness: 0.14,
+    metalness: 0.32,
+    clearcoat: 0.95,
+    clearcoatRoughness: 0.08,
+  });
+  const crystalEdgeMat = new THREE.MeshStandardMaterial({
+    color: 0x3b82f6,
+    emissive: 0x1d4ed8,
+    emissiveIntensity: 0.3,
+    roughness: 0.2,
+    metalness: 0.35,
+    transparent: true,
+    opacity: 0.72,
+  });
+
+  const slabSpecs: Array<[number, number, number, number, number, number, number]> = [
+    [0, 0, radius * 0.72, 0.46, radius * 0.64, 0.22, -0.08],
+    [-radius * 0.34, radius * 0.22, radius * 0.48, 0.36, radius * 0.44, -0.45, 0.12],
+    [radius * 0.34, -radius * 0.24, radius * 0.46, 0.38, radius * 0.42, 0.52, -0.1],
+    [radius * 0.24, radius * 0.34, radius * 0.38, 0.3, radius * 0.36, -0.3, 0.08],
+  ];
+
+  slabSpecs.forEach(([sx, sz, w, h, d, ry, rx], idx) => {
+    const slab = new THREE.Mesh(
+      new THREE.BoxGeometry(w, h, d),
+      idx === 0 ? darkBlockMat : crystalEdgeMat,
+    );
+    slab.position.set(sx, h * 0.44 + 0.05, sz);
+    slab.rotation.set(rx, ry, rx * 0.6);
+    slab.castShadow = true;
+    slab.receiveShadow = true;
+    blockCluster.add(slab);
+  });
+
+  group.add(blockCluster);
   return group;
 }
 

@@ -42,6 +42,7 @@ import {
   stepStuckMeter,
   stepUfoPhysics,
   stepVehiclePhysics,
+  sweepBlackIcePatches,
   sweepSnowCells,
   UPGRADE_DEFS,
 } from '../game/logic';
@@ -314,6 +315,9 @@ export class SnowWorld {
   private hitstopTimer = 0;
   private cabinHitCooldown = 0;
   private carHitCooldown = 0;
+  private blackIceHitCooldown = 0;
+  private snowmobilePlowTimer = 0;
+  private vehicleRideY = 0;
   private trauma = 0;
   private titleOrbitAngle = 0.65;
   private lastPlowCount = 0;
@@ -888,6 +892,9 @@ export class SnowWorld {
     this.stageCoinsEarned = 0;
     this.cabinHitCooldown = 0;
     this.carHitCooldown = 0;
+    this.blackIceHitCooldown = 0;
+    this.snowmobilePlowTimer = 0;
+    this.vehicleRideY = 0;
     this.truckRig.root.position.set(this.truckX, 0, this.truckZ);
     this.truckRig.root.rotation.y = this.truckYaw;
     this.truckRig.applyUpgrades(this.upgrades);
@@ -1118,6 +1125,9 @@ export class SnowWorld {
     this.stageCoinsEarned = 0;
     this.cabinHitCooldown = 0;
     this.carHitCooldown = 0;
+    this.blackIceHitCooldown = 0;
+    this.snowmobilePlowTimer = 0;
+    this.vehicleRideY = 0;
     this.groundPlane.position.set(0, 0, 0);
     this.horizonGroup.position.set(0, 0, 0);
     const centerHill = this.horizonGroup.getObjectByName('horizon-center-hill');
@@ -1825,6 +1835,7 @@ export class SnowWorld {
     this.elapsedSeconds += dt;
     this.cabinHitCooldown = Math.max(0, this.cabinHitCooldown - dt);
     this.carHitCooldown = Math.max(0, this.carHitCooldown - dt);
+    this.blackIceHitCooldown = Math.max(0, this.blackIceHitCooldown - dt);
     if (this.selectedVehicle === 'ufo') {
       this.ufoBeamCharge = Math.min(1, this.ufoBeamCharge + dt * 0.1);
     }
@@ -1871,7 +1882,7 @@ export class SnowWorld {
     this.onBlackIce = isOnBlackIce(this.truckX, this.truckZ, this.stage.icePatches);
     const vehicleDef = getVehicleDef(this.selectedVehicle);
     if (this.onBlackIce && !this.lastOnBlackIce && !vehicleDef.iceImmune && this.bannerTimer <= 0.5) {
-      this.lastEventBanner = '¡Hielo Negro! Cuidado al girar';
+      this.lastEventBanner = '¡Bloques de Hielo Negro! Cuesta romperlos y dañan el chasis';
       this.bannerTimer = 2.0;
     }
     this.lastOnBlackIce = this.onBlackIce;
@@ -1911,8 +1922,21 @@ export class SnowWorld {
     this.truckYaw = phys.yaw;
     this.truckYawRate = phys.yawRate;
 
-    if (this.gameMode !== 'campaign' && this.isBoggedDown && !this.isBoosting) {
-      this.truckSpeed *= Math.exp(-3.2 * dt);
+    if (this.selectedVehicle !== 'ufo' && this.isBoggedDown && !this.isBoosting && this.stuckPercent > 10) {
+      const dragRate =
+        this.selectedVehicle === 'snowmobile'
+          ? 4.6
+          : this.selectedVehicle === 'crawler'
+          ? 1.5
+          : 2.6;
+      this.truckSpeed *= Math.exp(-dragRate * dt);
+    } else if (
+      this.selectedVehicle === 'snowmobile' &&
+      this.stuckPercent > 28 &&
+      throttle > 0.1 &&
+      !this.isBoosting
+    ) {
+      this.truckSpeed *= Math.exp(-1.5 * dt);
     }
 
     const fwdX = Math.sin(this.truckYaw);
@@ -2168,6 +2192,18 @@ export class SnowWorld {
     this.truckRig.root.position.set(this.truckX, 0, this.truckZ);
     this.truckRig.root.rotation.y = this.truckYaw;
 
+    // Snowmobile throttles snow-shaving and visibly rides on top of uncleared snow drifts
+    this.snowmobilePlowTimer += dt;
+    let weakPlowCanCut = true;
+    if (stats.weakPlow) {
+      if (this.snowmobilePlowTimer >= 0.48) {
+        this.snowmobilePlowTimer = 0;
+        weakPlowCanCut = true;
+      } else {
+        weakPlowCanCut = false;
+      }
+    }
+
     // Sweep Snow Cells under Blade
     const sweep = sweepSnowCells(
       this.stage.snowCells,
@@ -2177,7 +2213,78 @@ export class SnowWorld {
       stats,
       this.combo.multiplier,
       this.upgrades.heater,
+      weakPlowCanCut,
     );
+
+    // Destructible Black Ice Blocks interaction
+    if (this.blackIceHitCooldown <= 0 && impactSpeed > 0.75) {
+      const iceHit = sweepBlackIcePatches(
+        this.stage.icePatches,
+        this.truckX,
+        this.truckZ,
+        this.truckYaw,
+        stats,
+        this.selectedVehicle,
+        this.upgrades.heater,
+      );
+      if (iceHit.hitPatches.length > 0) {
+        this.blackIceHitCooldown = 0.45;
+        this.truckSpeed *= iceHit.speedScale;
+        this.score = Math.max(0, this.score + iceHit.scoreDelta);
+        if (iceHit.coinsEarned > 0) {
+          this.addEarnedCoins(iceHit.coinsEarned);
+        }
+
+        for (const patch of iceHit.hitPatches) {
+          const mesh = this.iceMeshes.get(patch.id);
+          if (mesh) {
+            if (patch.cleared) {
+              mesh.visible = false;
+            } else {
+              const cluster = mesh.getObjectByName('ice-blocks-cluster');
+              if (cluster) {
+                const hpRatio = Math.max(0.25, (patch.hp ?? 1) / Math.max(1, patch.maxHp ?? 3));
+                cluster.scale.set(0.65 + 0.35 * hpRatio, 0.25 + 0.75 * hpRatio, 0.65 + 0.35 * hpRatio);
+              }
+            }
+          }
+          this.spawnBurst(patch.x, 0.38, patch.z, patch.cleared ? 18 : 10, 2);
+          this.audio.playPropImpact(
+            'boulder',
+            { x: patch.x, y: 0.4, z: patch.z },
+            Math.max(impactSpeed, patch.cleared ? 6.8 : 3.2),
+          );
+        }
+
+        if (!iceHit.immuneVehicle && iceHit.vehicleDamage > 0) {
+          this.trauma = Math.min(1, this.trauma + 0.26);
+          if (this.gameMode !== 'campaign') {
+            this.vehicleHealth = Math.max(0, this.vehicleHealth - iceHit.vehicleDamage);
+            this.saveInfiniteRecords();
+            if (iceHit.clearedPatches.length > 0) {
+              this.lastEventBanner = `¡Hielo Negro roto! +${iceHit.coinsEarned} monedas · -${iceHit.vehicleDamage}% integ.`;
+            } else {
+              this.lastEventBanner = `¡Hielo Negro! Cuesta limpiarlo (-${iceHit.vehicleDamage}% integ.)`;
+            }
+            this.bannerTimer = 2.2;
+            if (this.vehicleHealth <= 0) {
+              this.truckRig.root.position.set(this.truckX, this.vehicleRideY, this.truckZ);
+              this.triggerInfiniteDefeat('wrecked');
+              return;
+            }
+          } else {
+            this.lastEventBanner =
+              iceHit.clearedPatches.length > 0
+                ? `¡Bloque de Hielo Negro roto! +${iceHit.coinsEarned} monedas`
+                : '¡Hielo Negro! Cuesta romperlo y daña el vehículo (-25 pts)';
+            this.bannerTimer = 2.1;
+          }
+        } else if (iceHit.clearedPatches.length > 0) {
+          this.lastEventBanner = `¡Hielo Negro triturado! +${iceHit.coinsEarned} monedas`;
+          this.bannerTimer = 2.0;
+        }
+      }
+    }
 
     const cellsClearedNow = sweep.clearedCells.length;
     this.totalBlocksCleared += cellsClearedNow;
@@ -2246,6 +2353,8 @@ export class SnowWorld {
           this.vehicleHealth = Math.min(100, this.vehicleHealth + 15);
           this.stuckPercent = Math.max(0, this.stuckPercent - 30);
           this.saveInfiniteRecords();
+        } else {
+          this.stuckPercent = Math.max(0, this.stuckPercent - 30);
         }
         this.audio.playPickup();
         this.spawnBurst(p.x, 0.8, p.z, 16, 1);
@@ -2258,7 +2367,7 @@ export class SnowWorld {
       }
     }
 
-    // Mode-specific survival mechanics (Snow Regrowth, Express Rescues & Stuck-in-Snow Risk)
+    // Mode-specific survival mechanics (Snow Regrowth & Express Rescues)
     if (this.gameMode === 'endless') {
       stepEndlessSnowRegrowth(
         this.stage.snowCells,
@@ -2286,39 +2395,57 @@ export class SnowWorld {
       this.updateRescueMissions(dt, elapsed);
     }
 
-    if (this.gameMode !== 'campaign') {
-      let inSnowDepth = 0;
-      for (let i = 0; i < this.stage.snowCells.length; i++) {
-        const c = this.stage.snowCells[i];
-        if (c.cleared) continue;
-        if (Math.abs(c.x - this.truckX) <= 1.28 && Math.abs(c.z - this.truckZ) <= 1.28) {
-          if (c.depth > inSnowDepth) inSnowDepth = c.depth;
-        }
+    // Check snow depth directly under vehicle (for Snowmobile riding height & Reverse-into-Snow stuck hazard in ALL modes)
+    let inSnowDepth = 0;
+    for (let i = 0; i < this.stage.snowCells.length; i++) {
+      const c = this.stage.snowCells[i];
+      if (c.cleared) continue;
+      if (Math.abs(c.x - this.truckX) <= 1.28 && Math.abs(c.z - this.truckZ) <= 1.28) {
+        if (c.depth > inSnowDepth) inSnowDepth = c.depth;
       }
-      const stuckStep = stepStuckMeter(this.stuckPercent, {
-        dt,
-        speed: this.truckSpeed,
-        throttle,
-        isBoosting: this.isBoosting,
-        inSnowDepth,
-        weatherIntensity: this.currentWeather.intensity,
-        heaterLevel: this.upgrades.heater,
-        isUfo: this.selectedVehicle === 'ufo',
-      });
-      this.stuckPercent = stuckStep.stuckPercent;
-      this.isBoggedDown = stuckStep.isBoggedDown;
-      this.bogWarningTimer = Math.max(0, this.bogWarningTimer - dt);
+    }
 
-      if (this.isBoggedDown && this.stuckPercent >= 55 && this.bogWarningTimer <= 0) {
-        this.lastEventBanner = '¡Te estás atascando en la nieve! Usa Turbo [ESPACIO]';
-        this.bannerTimer = 2.6;
-        this.bogWarningTimer = 4.2;
-      }
+    const targetRideY =
+      this.selectedVehicle === 'snowmobile' && inSnowDepth > 0
+        ? 0.16 + inSnowDepth * 0.16
+        : 0;
+    this.vehicleRideY += (targetRideY - this.vehicleRideY) * (1 - Math.exp(-10 * dt));
+    this.truckRig.root.position.set(this.truckX, this.vehicleRideY, this.truckZ);
 
-      if (this.stuckPercent >= 100) {
-        this.triggerInfiniteDefeat('stuck');
-        return;
-      }
+    const stuckStep = stepStuckMeter(this.stuckPercent, {
+      dt,
+      speed: this.truckSpeed,
+      throttle,
+      isBoosting: this.isBoosting,
+      inSnowDepth,
+      weatherIntensity: this.currentWeather.intensity,
+      heaterLevel: this.upgrades.heater,
+      vehicleId: this.selectedVehicle,
+    });
+    this.stuckPercent =
+      this.gameMode === 'campaign'
+        ? Math.min(96, stuckStep.stuckPercent)
+        : stuckStep.stuckPercent;
+    this.isBoggedDown = stuckStep.isBoggedDown;
+    this.bogWarningTimer = Math.max(0, this.bogWarningTimer - dt);
+
+    if (stuckStep.isReversingInSnow && this.stuckPercent >= 6 && this.bogWarningTimer <= 0) {
+      this.lastEventBanner = '¡Te estás atorando en reversa! Sal de ahí rápido';
+      this.bannerTimer = 2.6;
+      this.bogWarningTimer = 3.2;
+      this.audio.playBump({ x: this.truckX, y: 0.4, z: this.truckZ }, 2.2);
+    } else if (this.isBoggedDown && this.stuckPercent >= 55 && this.bogWarningTimer <= 0) {
+      this.lastEventBanner =
+        this.selectedVehicle === 'snowmobile'
+          ? '¡Motonieve atascada! Acelera o usa Turbo [ESPACIO]'
+          : '¡Te estás atascando en la nieve! Usa Turbo [ESPACIO]';
+      this.bannerTimer = 2.6;
+      this.bogWarningTimer = 4.0;
+    }
+
+    if (this.gameMode !== 'campaign' && this.stuckPercent >= 100) {
+      this.triggerInfiniteDefeat('stuck');
+      return;
     }
 
     // Animate snow cell visual heights & falling destroyed props

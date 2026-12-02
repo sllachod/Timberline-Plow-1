@@ -231,7 +231,7 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({
                   Timón + Pedales
                 </div>
                 <p className="mt-1 leading-relaxed text-[#e7d8c1]">
-                  Desliza el <strong className="text-[#fffbeb]">Timón</strong> a la izquierda o derecha para girar. Mantén <strong className="text-[#86efac]">GAS</strong> para avanzar, <strong className="text-[#fca5a5]">FRENO</strong> para frenar o dar reversa, <strong className="text-[#fde047]">TURBO</strong> para acelerar y <strong className="text-[#7dd3fc]">RAYO</strong> con el OVNI.
+                  Gira el <strong className="text-[#fffbeb]">Timón</strong> en círculo (hasta 360°) para maniobrar. Mantén <strong className="text-[#86efac]">GAS</strong> para avanzar, <strong className="text-[#fca5a5]">FRENO</strong> para frenar o dar reversa, <strong className="text-[#fde047]">TURBO</strong> para acelerar y <strong className="text-[#7dd3fc]">RAYO</strong> con el OVNI.
                 </p>
               </div>
 
@@ -281,7 +281,7 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({
           </div>
 
           <p className="mt-2 text-[11px] leading-snug text-[#bae6fd]">
-            <strong className="text-[#fffbeb]">Rutas y Garaje:</strong> Al cruzar <strong className="text-[#93c5fd]">Hielo Negro</strong> el agarre cae en picada (el <em>Tractor Oruga</em> es inmune y rompe nieve profunda de 1 pasada). Junta monedas guardadas para desbloquear la <em>Motonieve Turbo</em> y el <em>Tractor Oruga</em>.
+            <strong className="text-[#fffbeb]">Peligros y Vehículos:</strong> Los bloques oscuros de <strong className="text-[#93c5fd]">Hielo Negro</strong> cuestan varias pasadas, raspan el vehículo y reducen el agarre (el <em>Tractor Oruga</em> es inmune). Si das <strong className="text-[#fde047]">reversa sobre nieve</strong> te atoras (la <em>Motonieve</em> patina por encima de la nieve y le cuesta salir; el <em>OVNI</em> flota inmune).
           </p>
         </div>
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { computeJoystickAxes, computeSteeringWheelInput } from '../game/logic';
+import { computeJoystickAxes, stepSteeringWheelAngle } from '../game/logic';
 
 export type MobileControlMode = 'joystick' | 'wheel';
 
@@ -40,9 +40,11 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
   const [joyActive, setJoyActive] = useState(false);
 
-  // Steering Wheel + Pedals state
+  // Steering Wheel + Pedals state (circular +-360° rotation tracking)
+  const wheelRef = useRef<HTMLDivElement | null>(null);
   const wheelPointerId = useRef<number | null>(null);
-  const wheelStartX = useRef(0);
+  const wheelPrevAngleRef = useRef<number | null>(null);
+  const wheelDegreesRef = useRef(0);
   const [wheelDegrees, setWheelDegrees] = useState(0);
   const [wheelActive, setWheelActive] = useState(false);
   const wheelSteerRef = useRef(0);
@@ -57,11 +59,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
 
   const padSizePx = isLandscape ? 98 : 112;
   const maxJoyRadius = isLandscape ? 30 : 35;
-  const maxWheelDrag = isLandscape ? 46 : 54;
   const maxJoyRadiusRef = useRef(maxJoyRadius);
   maxJoyRadiusRef.current = maxJoyRadius;
-  const maxWheelDragRef = useRef(maxWheelDrag);
-  maxWheelDragRef.current = maxWheelDrag;
 
   const emitWheelAndPedals = () => {
     const throttle = (gasHeldRef.current ? 1 : 0) - (brakeHeldRef.current ? 1 : 0);
@@ -72,6 +71,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   useEffect(() => {
     joyPointerId.current = null;
     wheelPointerId.current = null;
+    wheelPrevAngleRef.current = null;
+    wheelDegreesRef.current = 0;
     gasPointerId.current = null;
     brakePointerId.current = null;
     boostPointerId.current = null;
@@ -95,7 +96,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     };
   }, []);
 
-  // Global window pointer tracking guarantees multi-touch holds never drop even if pointer leaves control bounds
+  // Global window pointer tracking guarantees multi-touch holds never drop and wheel moves process once per frame
   useEffect(() => {
     const updateJoy = (clientX: number, clientY: number) => {
       const el = padRef.current;
@@ -108,17 +109,30 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       onAnalogRef.current(res.throttle, res.steerInput);
     };
 
+    const updateWheel = (clientX: number, clientY: number) => {
+      const el = wheelRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const res = stepSteeringWheelAngle(
+        wheelDegreesRef.current,
+        wheelPrevAngleRef.current,
+        clientX - cx,
+        clientY - cy,
+      );
+      wheelDegreesRef.current = res.wheelDegrees;
+      wheelPrevAngleRef.current = res.pointerAngleRad;
+      wheelSteerRef.current = res.steerInput;
+      setWheelDegrees(res.wheelDegrees);
+      emitWheelAndPedals();
+    };
+
     const onWindowPointerMove = (e: PointerEvent) => {
       if (joyPointerId.current === e.pointerId) {
         updateJoy(e.clientX, e.clientY);
       } else if (wheelPointerId.current === e.pointerId) {
-        const res = computeSteeringWheelInput(
-          e.clientX - wheelStartX.current,
-          maxWheelDragRef.current,
-        );
-        wheelSteerRef.current = res.steerInput;
-        setWheelDegrees(res.wheelDegrees);
-        emitWheelAndPedals();
+        updateWheel(e.clientX, e.clientY);
       }
     };
 
@@ -131,6 +145,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       }
       if (wheelPointerId.current === e.pointerId) {
         wheelPointerId.current = null;
+        wheelPrevAngleRef.current = null;
+        wheelDegreesRef.current = 0;
         wheelSteerRef.current = 0;
         setWheelActive(false);
         setWheelDegrees(0);
@@ -164,18 +180,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     };
   }, []);
 
-  // Joystick handlers
-  const updateJoystickFromEvent = (clientX: number, clientY: number) => {
-    const el = padRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    const res = computeJoystickAxes(clientX - cx, clientY - cy, maxJoyRadius);
-    setKnobOffset({ x: res.clampedX, y: res.clampedY });
-    onAnalogRef.current(res.throttle, res.steerInput);
-  };
-
+  // Joystick pointer down (moves & releases handled by global window listener)
   const handleJoyPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (joyPointerId.current !== null) return;
     e.preventDefault();
@@ -187,58 +192,40 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       // ignore if capture unavailable
     }
     setJoyActive(true);
-    updateJoystickFromEvent(e.clientX, e.clientY);
+    const el = padRef.current;
+    if (el) {
+      const rect = el.getBoundingClientRect();
+      const res = computeJoystickAxes(
+        e.clientX - (rect.left + rect.width / 2),
+        e.clientY - (rect.top + rect.height / 2),
+        maxJoyRadius,
+      );
+      setKnobOffset({ x: res.clampedX, y: res.clampedY });
+      onAnalogRef.current(res.throttle, res.steerInput);
+    }
   };
 
-  const handleJoyPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (joyPointerId.current !== e.pointerId) return;
-    e.preventDefault();
-    e.stopPropagation();
-    updateJoystickFromEvent(e.clientX, e.clientY);
-  };
-
-  const handleJoyPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (joyPointerId.current !== e.pointerId) return;
-    e.stopPropagation();
-    joyPointerId.current = null;
-    setJoyActive(false);
-    setKnobOffset({ x: 0, y: 0 });
-    onAnalogRef.current(0, 0);
-  };
-
-  // Steering Wheel handlers
+  // Steering Wheel pointer down (circular moves & release handled by global window listener)
   const handleWheelPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (wheelPointerId.current !== null) return;
     e.preventDefault();
     e.stopPropagation();
     wheelPointerId.current = e.pointerId;
-    wheelStartX.current = e.clientX;
+    const el = wheelRef.current;
+    if (el) {
+      const rect = el.getBoundingClientRect();
+      const dx = e.clientX - (rect.left + rect.width / 2);
+      const dy = e.clientY - (rect.top + rect.height / 2);
+      wheelPrevAngleRef.current = Math.hypot(dx, dy) >= 10 ? Math.atan2(dy, dx) : null;
+    } else {
+      wheelPrevAngleRef.current = null;
+    }
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // ignore
     }
     setWheelActive(true);
-  };
-
-  const handleWheelPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (wheelPointerId.current !== e.pointerId) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const res = computeSteeringWheelInput(e.clientX - wheelStartX.current, maxWheelDrag);
-    wheelSteerRef.current = res.steerInput;
-    setWheelDegrees(res.wheelDegrees);
-    emitWheelAndPedals();
-  };
-
-  const handleWheelPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (wheelPointerId.current !== e.pointerId) return;
-    e.stopPropagation();
-    wheelPointerId.current = null;
-    wheelSteerRef.current = 0;
-    setWheelActive(false);
-    setWheelDegrees(0);
-    emitWheelAndPedals();
   };
 
   // Pedal handlers
@@ -323,9 +310,6 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             role="application"
             aria-label="Joystick analógico de conducción"
             onPointerDown={handleJoyPointerDown}
-            onPointerMove={handleJoyPointerMove}
-            onPointerUp={handleJoyPointerEnd}
-            onPointerCancel={handleJoyPointerEnd}
             style={{ width: padSizePx, height: padSizePx }}
             className={`relative flex touch-none select-none items-center justify-center rounded-full border-2 shadow-[0_6px_18px_rgba(24,16,12,0.42)] transition-colors ${
               joyActive
@@ -364,16 +348,15 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           </div>
         ) : (
           <div
+            ref={wheelRef}
             data-testid="mobile-steering-wheel"
             role="slider"
             aria-label="Timón de dirección"
             aria-valuemin={-100}
             aria-valuemax={100}
             aria-valuenow={Math.round(-wheelSteerRef.current * 100)}
+            data-wheel-deg={Math.round(wheelDegrees)}
             onPointerDown={handleWheelPointerDown}
-            onPointerMove={handleWheelPointerMove}
-            onPointerUp={handleWheelPointerEnd}
-            onPointerCancel={handleWheelPointerEnd}
             style={{ width: padSizePx, height: padSizePx }}
             className={`relative flex touch-none select-none items-center justify-center rounded-full border-2 shadow-[0_6px_18px_rgba(24,16,12,0.42)] ${
               wheelActive
@@ -384,7 +367,9 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             <svg
               viewBox="0 0 120 120"
               style={{ transform: `rotate(${wheelDegrees}deg)` }}
-              className="pointer-events-none h-[88%] w-[88%] transition-transform duration-75 ease-out"
+              className={`pointer-events-none h-[88%] w-[88%] ${
+                wheelActive ? '' : 'transition-transform duration-150 ease-out'
+              }`}
               aria-hidden="true"
             >
               {/* Timber & Iron Snowplow Steering Wheel */}

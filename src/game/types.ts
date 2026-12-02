@@ -23,6 +23,7 @@ export interface VehicleDef {
   unlockCost: number;
   iceImmune?: boolean;
   deepSnowBreaker?: boolean;
+  weakPlow?: boolean;
   hasSpecialBeam?: boolean;
   traits: string[];
 }
@@ -55,6 +56,7 @@ export interface TruckStats {
   comboDuration: number;
   coinMultiplier: number;
   deepSnowBreaker?: boolean;
+  weakPlow?: boolean;
 }
 
 export interface SnowCell {
@@ -93,6 +95,9 @@ export interface IcePatchDef {
   x: number;
   z: number;
   radius: number;
+  hp?: number;
+  maxHp?: number;
+  cleared?: boolean;
   chunkIndex?: number;
 }
 

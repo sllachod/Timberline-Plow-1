@@ -503,6 +503,47 @@ export const GameHud: React.FC<GameHudProps> = ({
                     }}
                   />
                 </div>
+                {hud.vehicleId !== 'ufo' && hud.stuckPercent > 3 && (
+                  <div className="pt-0.5">
+                    <div className="flex items-center justify-between text-[9px] font-bold">
+                      <span
+                        className={
+                          hud.isBoggedDown || hud.stuckPercent >= 50
+                            ? 'text-[#fbbf24]'
+                            : 'text-[#e7d8c1]'
+                        }
+                      >
+                        Atasco en nieve
+                      </span>
+                      <span
+                        data-testid="hud-stuck-meter"
+                        className={`tabular-nums ${
+                          hud.stuckPercent >= 70
+                            ? 'text-[#f87171]'
+                            : hud.stuckPercent >= 35
+                            ? 'text-[#fbbf24]'
+                            : 'text-[#7dd3fc]'
+                        }`}
+                      >
+                        {hud.stuckPercent}%
+                      </span>
+                    </div>
+                    <div className="mt-0.5 h-1 overflow-hidden rounded-full bg-[#1b120d]">
+                      <div
+                        className="h-full rounded-full transition-all duration-100"
+                        style={{
+                          width: `${Math.max(0, Math.min(100, hud.stuckPercent))}%`,
+                          backgroundColor:
+                            hud.stuckPercent >= 70
+                              ? '#ef4444'
+                              : hud.stuckPercent >= 35
+                              ? '#f59e0b'
+                              : '#38bdf8',
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="mt-1 space-y-1">

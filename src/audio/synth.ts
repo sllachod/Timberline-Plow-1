@@ -508,6 +508,41 @@ export class CozyAudioEngine {
     });
   }
 
+  public playUfoPulse(): void {
+    if (!this.ctx || !this.masterGain || this.muted || !this.unlocked) return;
+    const now = this.ctx.currentTime;
+
+    const sweep = this.ctx.createOscillator();
+    const sweepGain = this.ctx.createGain();
+    sweep.type = 'sine';
+    sweep.frequency.setValueAtTime(920, now);
+    sweep.frequency.exponentialRampToValueAtTime(240, now + 0.36);
+    sweepGain.gain.setValueAtTime(0.001, now);
+    sweepGain.gain.exponentialRampToValueAtTime(0.24, now + 0.025);
+    sweepGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    sweep.connect(sweepGain);
+    sweepGain.connect(this.masterGain);
+    sweep.start(now);
+    sweep.stop(now + 0.4);
+
+    [587.33, 880, 1174.66].forEach((freq, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + i * 0.04;
+      const shimmer = this.ctx.createOscillator();
+      const sGain = this.ctx.createGain();
+      shimmer.type = 'triangle';
+      shimmer.frequency.setValueAtTime(freq, t);
+      shimmer.frequency.exponentialRampToValueAtTime(freq * 1.25, t + 0.22);
+      sGain.gain.setValueAtTime(0.001, t);
+      sGain.gain.exponentialRampToValueAtTime(0.11, t + 0.015);
+      sGain.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+      shimmer.connect(sGain);
+      sGain.connect(this.masterGain);
+      shimmer.start(t);
+      shimmer.stop(t + 0.27);
+    });
+  }
+
   public playCrash(): void {
     if (!this.ctx || !this.masterGain || this.muted || !this.unlocked) return;
     const now = this.ctx.currentTime;

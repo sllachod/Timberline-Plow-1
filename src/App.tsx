@@ -34,9 +34,11 @@ const INITIAL_HUD: HudSnapshot = {
   stageIndex: 0,
   stageName: 'Callejón del Pino',
   stageSubtitle: 'Despeja la nieve matutina sin destruir el mobiliario urbano',
+  biome: 'alpine',
   difficultyLabel: 'Fácil',
   vehicleId: 'truck',
   vehicleName: 'Camión Timberline',
+  unlockedVehicles: ['truck', 'ufo'],
   clearedCount: 0,
   totalCount: 1,
   clearedPercent: 0,
@@ -50,12 +52,14 @@ const INITIAL_HUD: HudSnapshot = {
   vehicleHealth: 100,
   stuckPercent: 0,
   isBoggedDown: false,
+  onBlackIce: false,
   rescuesCompleted: 0,
   distanceMeters: 0,
   totalBlocksCleared: 0,
   activeRescue: null,
   stars: 3,
   coins: 0,
+  bankedCoins: 0,
   stageCoinsEarned: 0,
   score: 0,
   bestScore: 0,
@@ -65,6 +69,7 @@ const INITIAL_HUD: HudSnapshot = {
   bestCombo: 1,
   boostCharge: 1,
   isBoosting: false,
+  ufoBeamCharge: 1,
   elapsedSeconds: 0,
   lightPhase: 'morning',
   lightPhaseLabel: 'Mañana',
@@ -78,6 +83,15 @@ const INITIAL_HUD: HudSnapshot = {
   muted: false,
   cameraPreset: 0,
   lastEventBanner: null,
+  radar: {
+    centerX: 0,
+    centerZ: 0,
+    range: 24,
+    truckX: 0,
+    truckZ: 0,
+    truckYaw: 0,
+    dots: [],
+  },
 };
 
 export default function App() {
@@ -88,6 +102,7 @@ export default function App() {
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [viewport, setViewport] = useState(() => readViewportInfo());
   const [dockOpen, setDockOpen] = useState(false);
+  const [radarOpen, setRadarOpen] = useState(() => !readViewportInfo().isLandscapeCompact);
   const [mobileControlMode, setMobileControlMode] = useState<MobileControlMode>(() => {
     try {
       const saved = window.localStorage.getItem(MOBILE_CONTROL_STORAGE_KEY);
@@ -135,7 +150,12 @@ export default function App() {
     const initialElapsed = Number.isFinite(rawTime) && rawTime > 0 ? rawTime : 0;
     const rawVehicle = params.get('vehicle');
     const initialVehicle: VehicleId | undefined =
-      rawVehicle === 'ufo' || rawVehicle === 'truck' ? rawVehicle : undefined;
+      rawVehicle === 'ufo' ||
+      rawVehicle === 'truck' ||
+      rawVehicle === 'snowmobile' ||
+      rawVehicle === 'crawler'
+        ? rawVehicle
+        : undefined;
     const rawMode = params.get('mode');
     const initialMode: GameMode =
       rawMode === 'endless' || rawMode === 'rescue' ? rawMode : 'campaign';
@@ -263,6 +283,15 @@ export default function App() {
           w.honkHorn();
           return;
         }
+        if (e.code === 'KeyF') {
+          w.triggerUfoBeam();
+          return;
+        }
+        if (e.code === 'Tab') {
+          e.preventDefault();
+          setRadarOpen((prev) => !prev);
+          return;
+        }
         if (e.code === 'KeyR') {
           w.restartStage(false);
           return;
@@ -358,6 +387,9 @@ export default function App() {
   const handleSelectVehicle = (id: VehicleId) => {
     worldRef.current?.setVehicle(id);
   };
+  const handleUnlockVehicle = (id: VehicleId) => {
+    worldRef.current?.unlockVehicle(id);
+  };
   const handlePlayWithVehicle = (id: VehicleId) => {
     worldRef.current?.setVehicle(id);
     setVehicleSelectOpen(false);
@@ -377,6 +409,9 @@ export default function App() {
     }
   };
   const handleBuyUpgrade = (key: UpgradeKey) => worldRef.current?.buyUpgrade(key);
+  const handleTriggerUfoBeam = useCallback(() => {
+    worldRef.current?.triggerUfoBeam();
+  }, []);
   const handleToggleMute = () => worldRef.current?.toggleMute();
   const handleRotateCameraLeft = () => worldRef.current?.rotateCamera(-Math.PI / 4);
   const handleCycleCamera = () => worldRef.current?.cycleCameraPreset();
@@ -435,7 +470,10 @@ export default function App() {
         <VehicleSelectModal
           open={vehicleSelectOpen}
           selectedVehicle={hud.vehicleId}
+          unlockedVehicles={hud.unlockedVehicles}
+          bankedCoins={hud.bankedCoins}
           onSelectVehicle={handleSelectVehicle}
+          onUnlockVehicle={handleUnlockVehicle}
           onPlayWithVehicle={handlePlayWithVehicle}
           onClose={() => setVehicleSelectOpen(false)}
         />
@@ -445,12 +483,15 @@ export default function App() {
         <GameHud
           hud={hud}
           dockOpen={dockOpen}
+          radarOpen={radarOpen}
           isMobileLayout={viewport.isMobileLayout}
           isLandscapeCompact={viewport.isLandscapeCompact}
           mobileControlMode={mobileControlMode}
           onMobileControlModeChange={handleMobileControlModeChange}
           onToggleDock={() => setDockOpen((prev) => !prev)}
+          onToggleRadar={() => setRadarOpen((prev) => !prev)}
           onBuyUpgrade={handleBuyUpgrade}
+          onTriggerUfoBeam={handleTriggerUfoBeam}
           onToggleMute={handleToggleMute}
           onRotateCameraLeft={handleRotateCameraLeft}
           onCycleCamera={handleCycleCamera}

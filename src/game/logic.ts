@@ -1,11 +1,15 @@
 import type {
   ComboState,
   DifficultyTier,
+  IcePatchDef,
   LightPhaseId,
   ObstacleDef,
   PickupDef,
+  RadarDot,
+  RadarSnapshot,
   RescueMissionDef,
   SnowCell,
+  StageBiome,
   StageDef,
   StageRecord,
   StageSummaryItem,
@@ -103,8 +107,11 @@ export function canAffordUpgrade(
   return coins >= getUpgradeCost(key, lvl);
 }
 
-export function computeStats(upgrades: UpgradeLevels): TruckStats {
-  return {
+export function computeStats(
+  upgrades: UpgradeLevels,
+  vehicleId: VehicleId = 'truck',
+): TruckStats {
+  const base: TruckStats = {
     bladeHalfWidth: 1.55 + upgrades.blade * 0.5,
     bladeReach: 1.25 + upgrades.blade * 0.15,
     maxSpeed: 8.6 + upgrades.engine * 1.65,
@@ -114,7 +121,35 @@ export function computeStats(upgrades: UpgradeLevels): TruckStats {
     heatRadius: upgrades.heater > 0 ? 1.55 + upgrades.heater * 0.55 : 0,
     comboDuration: 3.4 + upgrades.thermos * 1.15,
     coinMultiplier: 1 + upgrades.thermos * 0.28,
+    deepSnowBreaker: false,
   };
+
+  if (vehicleId === 'snowmobile') {
+    return {
+      ...base,
+      bladeHalfWidth: base.bladeHalfWidth * 0.8,
+      bladeReach: base.bladeReach * 0.92,
+      maxSpeed: base.maxSpeed * 1.26,
+      accel: base.accel * 1.28,
+      turnSpeed: base.turnSpeed * 1.24,
+      boostMultiplier: base.boostMultiplier * 1.08,
+    };
+  }
+
+  if (vehicleId === 'crawler') {
+    return {
+      ...base,
+      bladeHalfWidth: base.bladeHalfWidth * 1.22,
+      bladeReach: base.bladeReach * 1.15,
+      maxSpeed: base.maxSpeed * 0.82,
+      accel: base.accel * 0.9,
+      turnSpeed: base.turnSpeed * 0.88,
+      boostMultiplier: base.boostMultiplier * 0.94,
+      deepSnowBreaker: true,
+    };
+  }
+
+  return base;
 }
 
 export function cellToWorld(gx: number, gz: number): { x: number; z: number } {
@@ -150,16 +185,20 @@ export const STAGE_METADATA: Array<{
   id: number;
   name: string;
   subtitle: string;
+  biome: StageBiome;
   difficulty: DifficultyTier;
   difficultyLabel: string;
   targetPercent: number;
   maxDestructionPercent: number;
   daylightDuration: number;
+  initialTimeOffset?: number;
+  gravityScale?: number;
 }> = [
   {
     id: 0,
     name: 'Callejón del Pino',
     subtitle: 'Despeja la nieve antes de que caiga la noche sin destruir el barrio',
+    biome: 'alpine',
     difficulty: 'facil',
     difficultyLabel: 'Fácil',
     targetPercent: 90,
@@ -170,6 +209,7 @@ export const STAGE_METADATA: Array<{
     id: 1,
     name: 'Plaza de los Faroles',
     subtitle: 'Abre paso en el mercado antes de que oscurezca por completo',
+    biome: 'alpine',
     difficulty: 'medio',
     difficultyLabel: 'Medio',
     targetPercent: 90,
@@ -180,11 +220,48 @@ export const STAGE_METADATA: Array<{
     id: 2,
     name: 'Mirador de la Cumbre',
     subtitle: 'Rompe las ventiscas alpinas mientras anochece en la montaña',
+    biome: 'alpine',
     difficulty: 'dificil',
     difficultyLabel: 'Difícil',
     targetPercent: 92,
     maxDestructionPercent: MAX_DESTRUCTION_PERCENT,
     daylightDuration: 60,
+  },
+  {
+    id: 3,
+    name: 'Autopista Congelada',
+    subtitle: 'Esquiva autos varados y controla el derrape sobre placas de hielo negro',
+    biome: 'highway',
+    difficulty: 'medio',
+    difficultyLabel: 'Medio',
+    targetPercent: 90,
+    maxDestructionPercent: MAX_DESTRUCTION_PERCENT,
+    daylightDuration: 72,
+  },
+  {
+    id: 4,
+    name: 'Plaza Navideña',
+    subtitle: 'Calles estrechas, luces festivas y nieve escondida bajo la noche de fiesta',
+    biome: 'christmas',
+    difficulty: 'dificil',
+    difficultyLabel: 'Difícil',
+    targetPercent: 92,
+    maxDestructionPercent: MAX_DESTRUCTION_PERCENT,
+    daylightDuration: 68,
+    initialTimeOffset: 38,
+  },
+  {
+    id: 5,
+    name: 'Cráter Lunar',
+    subtitle: 'Gravedad baja, hielo espacial y rocas lunares alrededor de los domos',
+    biome: 'lunar',
+    difficulty: 'dificil',
+    difficultyLabel: 'Difícil',
+    targetPercent: 92,
+    maxDestructionPercent: MAX_DESTRUCTION_PERCENT,
+    daylightDuration: 76,
+    initialTimeOffset: 56,
+    gravityScale: 0.55,
   },
 ];
 
@@ -207,13 +284,38 @@ function addHiddenPockets(
   }
 }
 
+function addIcePatchCoords(
+  icePatches: IcePatchDef[],
+  prefix: string,
+  coords: Array<[number, number, number?]>,
+  obstacles: ObstacleDef[],
+  spawnX: number,
+  spawnZ: number,
+): void {
+  coords.forEach(([gx, gz, radius = 2.0], i) => {
+    const pos = cellToWorld(gx, gz);
+    if (Math.hypot(pos.x - spawnX, pos.z - spawnZ) < 3.6) return;
+    if (obstacles.some((o) => !o.destructible && Math.hypot(pos.x - o.x, pos.z - o.z) < o.radius + radius * 0.7)) {
+      return;
+    }
+    icePatches.push({
+      id: `${prefix}-ice-${i}`,
+      x: pos.x,
+      z: pos.z,
+      radius,
+    });
+  });
+}
+
 export function buildStage(stageIndex: number): StageDef {
   const idx = ((stageIndex % STAGE_METADATA.length) + STAGE_METADATA.length) % STAGE_METADATA.length;
   const meta = STAGE_METADATA[idx];
   const roadMap = new Map<string, number>();
   const hiddenTiles = new Set<string>();
   const obstacles: ObstacleDef[] = [];
+  const icePatches: IcePatchDef[] = [];
   const pickups: PickupDef[] = [];
+  const iceCoords: Array<[number, number, number?]> = [];
 
   let spawnGx = 15;
   let spawnGz = 25;
@@ -314,6 +416,7 @@ export function buildStage(stageIndex: number): StageDef {
       ],
       obstacles,
     );
+    iceCoords.push([15, 7, 1.85], [7, 15, 1.85]);
   } else if (idx === 1) {
     addRoadRect(roadMap, 10, 10, 21, 21, 1);
     addRoadRect(roadMap, 13, 13, 18, 18, 2);
@@ -409,7 +512,8 @@ export function buildStage(stageIndex: number): StageDef {
       ],
       obstacles,
     );
-  } else {
+    iceCoords.push([15, 11, 2.0], [6, 15, 1.9], [25, 15, 1.9]);
+  } else if (idx === 2) {
     addRoadRect(roadMap, 5, 22, 26, 26, 2);
     addRoadRect(roadMap, 22, 13, 26, 25, 2);
     addRoadRect(roadMap, 5, 13, 25, 17, 3);
@@ -500,6 +604,313 @@ export function buildStage(stageIndex: number): StageDef {
       ],
       obstacles,
     );
+    iceCoords.push([15, 15, 2.15], [7, 7, 2.0], [24, 24, 2.0]);
+  } else if (idx === 3) {
+    // Stage 3: Autopista Congelada (dual highway lanes + stranded cars + black ice)
+    addRoadRect(roadMap, 5, 4, 10, 27, 1);
+    addRoadRect(roadMap, 21, 4, 26, 27, 1);
+    addRoadRect(roadMap, 13, 4, 18, 27, 2);
+    addRoadRect(roadMap, 5, 4, 26, 8, 2);
+    addRoadRect(roadMap, 5, 23, 26, 27, 1);
+    addRoadRect(roadMap, 5, 14, 26, 17, 2);
+    addRoadRect(roadMap, 14, 10, 17, 13, 3);
+
+    spawnGx = 15;
+    spawnGz = 25;
+
+    const cabinCoords: Array<[number, number, number, number]> = [
+      [2, 11, Math.PI / 2, 0],
+      [29, 11, -Math.PI / 2, 1],
+      [2, 20, Math.PI / 2, 1],
+      [29, 20, -Math.PI / 2, 0],
+    ];
+    cabinCoords.forEach(([gx, gz, rot, variant], i) => {
+      const p = cellToWorld(gx, gz);
+      obstacles.push({
+        id: `cabin-${i}`,
+        kind: 'cabin',
+        x: p.x,
+        z: p.z,
+        radius: 2.35,
+        rotation: rot,
+        scale: 1,
+        variant,
+        destructible: false,
+        destroyed: false,
+        hp: CABIN_MAX_HP,
+        maxHp: CABIN_MAX_HP,
+      });
+    });
+
+    const carCoords: Array<[number, number, number, number]> = [
+      [7, 10, 0.08, 0],
+      [9, 20, -0.1, 1],
+      [22, 11, Math.PI + 0.12, 2],
+      [25, 20, Math.PI - 0.06, 0],
+      [16, 11, 0.18, 1],
+      [11, 6, Math.PI / 2, 2],
+    ];
+    carCoords.forEach(([gx, gz, rot, variant], i) => {
+      const p = cellToWorld(gx, gz);
+      obstacles.push({
+        id: `highway-car-${i}`,
+        kind: 'car',
+        x: p.x,
+        z: p.z,
+        radius: 1.42,
+        rotation: rot,
+        scale: 1,
+        variant,
+        destructible: false,
+      });
+    });
+
+    const props: Array<[number, number, 'boulder' | 'snowman']> = [
+      [12, 19, 'boulder'],
+      [19, 19, 'boulder'],
+      [12, 10, 'snowman'],
+      [19, 10, 'snowman'],
+    ];
+    props.forEach(([gx, gz, kind], i) => {
+      const p = cellToWorld(gx, gz);
+      obstacles.push({
+        id: `hw-prop-${i}`,
+        kind,
+        x: p.x,
+        z: p.z,
+        radius: kind === 'boulder' ? 0.92 : 0.75,
+        rotation: i * 0.8,
+        scale: 1,
+        variant: i,
+        destructible: true,
+        destroyed: false,
+      });
+    });
+
+    const pickupCoords: Array<[number, number, 'cocoa' | 'starflake']> = [
+      [7, 15, 'starflake'],
+      [24, 15, 'cocoa'],
+      [15, 6, 'starflake'],
+      [7, 25, 'cocoa'],
+      [24, 6, 'starflake'],
+    ];
+    pickupCoords.forEach(([gx, gz, kind], i) => {
+      const p = cellToWorld(gx, gz);
+      pickups.push({ id: `pickup-${i}`, x: p.x, z: p.z, collected: false, kind });
+    });
+
+    addHiddenPockets(
+      roadMap,
+      hiddenTiles,
+      [
+        [11, 20],
+        [11, 21],
+        [20, 20],
+        [20, 21],
+        [11, 9],
+        [11, 10],
+        [20, 9],
+        [20, 10],
+        [15, 3],
+        [16, 3],
+      ],
+      obstacles,
+    );
+    iceCoords.push([7, 13, 2.2], [24, 13, 2.2], [15, 16, 2.1], [7, 22, 2.0], [23, 6, 2.0]);
+  } else if (idx === 4) {
+    // Stage 4: Plaza Navideña (evening lights, narrow festive market alleys, rich hidden pockets)
+    addRoadRect(roadMap, 9, 9, 22, 22, 2);
+    addRoadRect(roadMap, 13, 5, 18, 27, 1);
+    addRoadRect(roadMap, 5, 13, 27, 18, 1);
+    addRoadRect(roadMap, 5, 5, 26, 7, 2);
+    addRoadRect(roadMap, 5, 24, 26, 26, 1);
+    addRoadRect(roadMap, 5, 5, 7, 26, 2);
+    addRoadRect(roadMap, 24, 5, 26, 26, 2);
+    addRoadRect(roadMap, 14, 14, 17, 17, 3);
+
+    spawnGx = 15;
+    spawnGz = 25;
+
+    const cabinCoords: Array<[number, number, number, number]> = [
+      [2, 10, Math.PI / 2, 0],
+      [2, 21, Math.PI / 2, 1],
+      [29, 10, -Math.PI / 2, 1],
+      [29, 21, -Math.PI / 2, 0],
+      [10, 2, 0, 1],
+      [21, 2, 0, 0],
+      [11, 11, Math.PI / 4, 0],
+      [20, 20, -Math.PI * 0.75, 1],
+    ];
+    cabinCoords.forEach(([gx, gz, rot, variant], i) => {
+      const p = cellToWorld(gx, gz);
+      obstacles.push({
+        id: `cabin-${i}`,
+        kind: 'cabin',
+        x: p.x,
+        z: p.z,
+        radius: 2.3,
+        rotation: rot,
+        scale: 0.96,
+        variant,
+        destructible: false,
+        destroyed: false,
+        hp: CABIN_MAX_HP,
+        maxHp: CABIN_MAX_HP,
+      });
+    });
+
+    const props: Array<[number, number, 'snowman' | 'boulder']> = [
+      [9, 19, 'snowman'],
+      [22, 12, 'snowman'],
+      [12, 22, 'snowman'],
+      [19, 9, 'snowman'],
+      [4, 15, 'boulder'],
+      [27, 15, 'boulder'],
+    ];
+    props.forEach(([gx, gz, kind], i) => {
+      const p = cellToWorld(gx, gz);
+      obstacles.push({
+        id: `xmas-prop-${i}`,
+        kind,
+        x: p.x,
+        z: p.z,
+        radius: kind === 'boulder' ? 0.92 : 0.75,
+        rotation: i * 1.1,
+        scale: 1,
+        variant: i,
+        destructible: true,
+        destroyed: false,
+      });
+    });
+
+    const pickupCoords: Array<[number, number, 'cocoa' | 'starflake']> = [
+      [15, 15, 'starflake'],
+      [6, 15, 'cocoa'],
+      [25, 15, 'cocoa'],
+      [15, 6, 'starflake'],
+      [6, 6, 'starflake'],
+    ];
+    pickupCoords.forEach(([gx, gz, kind], i) => {
+      const p = cellToWorld(gx, gz);
+      pickups.push({ id: `pickup-${i}`, x: p.x, z: p.z, collected: false, kind });
+    });
+
+    addHiddenPockets(
+      roadMap,
+      hiddenTiles,
+      [
+        [8, 8],
+        [8, 9],
+        [23, 8],
+        [23, 9],
+        [8, 22],
+        [8, 23],
+        [23, 22],
+        [23, 23],
+        [15, 4],
+        [16, 4],
+        [4, 14],
+        [4, 16],
+        [27, 14],
+        [27, 16],
+      ],
+      obstacles,
+    );
+    iceCoords.push([15, 10, 2.0], [10, 15, 1.9], [21, 15, 1.9], [15, 20, 1.9]);
+  } else {
+    // Stage 5: Cráter Lunar (crater loop, lunar boulders, low gravity, dark starfield)
+    addRoadRect(roadMap, 6, 6, 25, 9, 2);
+    addRoadRect(roadMap, 6, 22, 25, 26, 1);
+    addRoadRect(roadMap, 6, 6, 9, 25, 2);
+    addRoadRect(roadMap, 22, 6, 25, 25, 2);
+    addRoadRect(roadMap, 12, 12, 19, 19, 3);
+    addRoadRect(roadMap, 14, 6, 17, 26, 2);
+    addRoadRect(roadMap, 6, 14, 25, 17, 2);
+
+    spawnGx = 15;
+    spawnGz = 25;
+
+    const cabinCoords: Array<[number, number, number, number]> = [
+      [2, 15, Math.PI / 2, 0],
+      [29, 15, -Math.PI / 2, 1],
+      [15, 2, 0, 1],
+      [11, 20, Math.PI, 0],
+      [20, 11, 0, 1],
+    ];
+    cabinCoords.forEach(([gx, gz, rot, variant], i) => {
+      const p = cellToWorld(gx, gz);
+      obstacles.push({
+        id: `cabin-${i}`,
+        kind: 'cabin',
+        x: p.x,
+        z: p.z,
+        radius: 2.3,
+        rotation: rot,
+        scale: 0.98,
+        variant,
+        destructible: false,
+        destroyed: false,
+        hp: CABIN_MAX_HP,
+        maxHp: CABIN_MAX_HP,
+      });
+    });
+
+    const boulders: Array<[number, number]> = [
+      [11, 11],
+      [20, 20],
+      [11, 19],
+      [20, 10],
+      [4, 8],
+      [27, 8],
+      [4, 23],
+      [27, 23],
+    ];
+    boulders.forEach(([gx, gz], i) => {
+      const p = cellToWorld(gx, gz);
+      obstacles.push({
+        id: `lunar-rock-${i}`,
+        kind: 'boulder',
+        x: p.x,
+        z: p.z,
+        radius: 0.95,
+        rotation: i * 1.25,
+        scale: 1.05 + (i % 2) * 0.14,
+        variant: i,
+        destructible: true,
+        destroyed: false,
+      });
+    });
+
+    const pickupCoords: Array<[number, number, 'cocoa' | 'starflake']> = [
+      [15, 15, 'starflake'],
+      [7, 15, 'starflake'],
+      [24, 15, 'cocoa'],
+      [15, 7, 'starflake'],
+      [8, 8, 'cocoa'],
+    ];
+    pickupCoords.forEach(([gx, gz, kind], i) => {
+      const p = cellToWorld(gx, gz);
+      pickups.push({ id: `pickup-${i}`, x: p.x, z: p.z, collected: false, kind });
+    });
+
+    addHiddenPockets(
+      roadMap,
+      hiddenTiles,
+      [
+        [5, 11],
+        [5, 12],
+        [26, 11],
+        [26, 12],
+        [10, 21],
+        [10, 20],
+        [21, 10],
+        [21, 11],
+        [14, 4],
+        [16, 4],
+      ],
+      obstacles,
+    );
+    iceCoords.push([15, 15, 2.3], [7, 10, 2.0], [24, 10, 2.0], [7, 20, 1.9], [24, 20, 1.9]);
   }
 
   // Streetlamps along road edges (destructible urban furniture!)
@@ -538,7 +949,7 @@ export function buildStage(stageIndex: number): StageDef {
     }
   });
 
-  // Ring of snow-dusted pine trees in yards and perimeter (also destructible if crashed into)
+  // Ring of snow-dusted pine trees (or moon rocks in Lunar Crater)
   let pineId = 0;
   for (let gx = 0; gx < GRID_SIZE; gx += 2) {
     for (let gz = 0; gz < GRID_SIZE; gz += 2) {
@@ -566,12 +977,13 @@ export function buildStage(stageIndex: number): StageDef {
       );
       if (overlaps) continue;
 
+      const perimeterKind = meta.biome === 'lunar' ? 'boulder' : 'pine';
       obstacles.push({
-        id: `pine-${pineId++}`,
-        kind: 'pine',
+        id: `${perimeterKind}-${pineId++}`,
+        kind: perimeterKind,
         x: px,
         z: pz,
-        radius: 0.72,
+        radius: perimeterKind === 'boulder' ? 0.92 : 0.72,
         rotation: ((hash % 360) * Math.PI) / 180,
         scale: 0.85 + ((hash >> 4) % 35) / 100,
         variant: hash % 3,
@@ -580,6 +992,9 @@ export function buildStage(stageIndex: number): StageDef {
       });
     }
   }
+
+  const spawnWorld = cellToWorld(spawnGx, spawnGz);
+  addIcePatchCoords(icePatches, `stage-${idx}`, iceCoords, obstacles, spawnWorld.x, spawnWorld.z);
 
   const snowCells: SnowCell[] = [];
   const roadTiles = new Set<string>();
@@ -593,6 +1008,9 @@ export function buildStage(stageIndex: number): StageDef {
       continue;
     }
     const pos = cellToWorld(gx, gz);
+    if (obstacles.some((o) => !o.destructible && Math.hypot(pos.x - o.x, pos.z - o.z) < o.radius + 0.5)) {
+      continue;
+    }
     snowCells.push({
       index: index++,
       gx,
@@ -607,17 +1025,18 @@ export function buildStage(stageIndex: number): StageDef {
     });
   }
 
-  const spawnWorld = cellToWorld(spawnGx, spawnGz);
-
   return {
     id: idx,
     name: meta.name,
     subtitle: meta.subtitle,
+    biome: meta.biome,
     difficulty: meta.difficulty,
     difficultyLabel: meta.difficultyLabel,
     targetPercent: meta.targetPercent,
     maxDestructionPercent: meta.maxDestructionPercent,
     daylightDuration: meta.daylightDuration,
+    initialTimeOffset: meta.initialTimeOffset,
+    gravityScale: meta.gravityScale,
     gridSize: GRID_SIZE,
     cellSize: CELL_SIZE,
     spawnX: spawnWorld.x,
@@ -626,6 +1045,7 @@ export function buildStage(stageIndex: number): StageDef {
     roadTiles,
     snowCells,
     obstacles,
+    icePatches,
     pickups,
   };
 }
@@ -992,7 +1412,12 @@ export function sweepSnowCells(
 
     if (!inBlade && !inHeatAura) continue;
 
-    const clearPower = inBlade ? 1 + (heaterLevel >= 2 ? 1 : 0) + (heaterLevel >= 4 ? 1 : 0) : 1;
+    const baseBladePower = 1 + (heaterLevel >= 2 ? 1 : 0) + (heaterLevel >= 4 ? 1 : 0);
+    const clearPower = inBlade
+      ? stats.deepSnowBreaker
+        ? Math.max(3, baseBladePower)
+        : baseBladePower
+      : 1;
     cell.depth = Math.max(0, cell.depth - clearPower);
 
     if (cell.depth <= 0) {
@@ -1129,6 +1554,7 @@ export function getStageCatalog(
       id: meta.id,
       name: meta.name,
       subtitle: meta.subtitle,
+      biome: meta.biome,
       difficulty: meta.difficulty,
       difficultyLabel: meta.difficultyLabel,
       targetPercent: meta.targetPercent,
@@ -1613,20 +2039,209 @@ export const VEHICLE_DEFS: VehicleDef[] = [
     tagline: 'Quitanieves clásico 4x4 con dirección real y suspensión de montaña.',
     handlingBadge: 'Conducción Realista',
     canPivotInPlace: false,
-    traits: ['Dirección Ackermann', 'Freno antes de reversa', 'No gira en su propio eje'],
+    unlockCost: 0,
+    traits: ['Dirección Ackermann', 'Freno antes de reversa', 'Equilibrado en todo bioma'],
   },
   {
     id: 'ufo',
     name: 'OVNI Quitanieves',
-    tagline: 'Platillo espacial pilotado por un marcianito con pala antigravedad.',
-    handlingBadge: 'Giro 360° en su eje',
+    tagline: 'Platillo espacial pilotado por un marcianito con pala antigravedad y rayo abductor.',
+    handlingBadge: 'Giro 360° + Rayo [F]',
     canPivotInPlace: true,
-    traits: ['Gira en su propio eje', 'Levita sobre la nieve', 'Propulsores de iones'],
+    unlockCost: 0,
+    hasSpecialBeam: true,
+    traits: ['Gira en su propio eje', 'Rayo abductor [F] limpia área', 'Propulsores de iones'],
+  },
+  {
+    id: 'snowmobile',
+    name: 'Motonieve Turbo',
+    tagline: 'Ligera y veloz para esquivar autos varados y encadenar rachas rápidas.',
+    handlingBadge: 'Ultra Ágil',
+    canPivotInPlace: false,
+    unlockCost: 80,
+    traits: ['+26% velocidad máxima', 'Giro rápido entre farolas', 'Pala compacta de precisión'],
+  },
+  {
+    id: 'crawler',
+    name: 'Tractor Oruga',
+    tagline: 'Tanque quitanieves blindado contra hielo negro y ventisqueros profundos.',
+    handlingBadge: 'Inmune al Hielo',
+    canPivotInPlace: false,
+    unlockCost: 160,
+    iceImmune: true,
+    deepSnowBreaker: true,
+    traits: ['Inmune a hielo y tormentas', 'Rompe nieve profunda de 1 pasada', 'Pala en V extra ancha'],
   },
 ];
 
 export function getVehicleDef(id: VehicleId): VehicleDef {
   return VEHICLE_DEFS.find((v) => v.id === id) ?? VEHICLE_DEFS[0];
+}
+
+export function isOnBlackIce(x: number, z: number, icePatches: IcePatchDef[]): boolean {
+  for (let i = 0; i < icePatches.length; i++) {
+    const patch = icePatches[i];
+    const dx = x - patch.x;
+    const dz = z - patch.z;
+    if (dx * dx + dz * dz <= patch.radius * patch.radius) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function computeEffectiveGrip(
+  weatherGrip: number,
+  onBlackIce: boolean,
+  vehicleId: VehicleId,
+): number {
+  const def = getVehicleDef(vehicleId);
+  if (def.iceImmune) {
+    return 1.0;
+  }
+  if (onBlackIce) {
+    return Math.min(weatherGrip, 0.24);
+  }
+  return weatherGrip;
+}
+
+export function applyUfoBeamPulse(
+  snowCells: SnowCell[],
+  pickups: PickupDef[],
+  truckX: number,
+  truckZ: number,
+  radius: number,
+  stats: TruckStats,
+  comboMultiplier: number,
+): {
+  clearedCells: SnowCell[];
+  collectedPickups: PickupDef[];
+  heavyDriftCleared: boolean;
+  hiddenClearedCount: number;
+  coinsEarned: number;
+  scoreEarned: number;
+  boostBonus: number;
+} {
+  const rSq = radius * radius;
+  const clearedCells: SnowCell[] = [];
+  const collectedPickups: PickupDef[] = [];
+  let heavyDriftCleared = false;
+  let hiddenClearedCount = 0;
+  let baseCoins = 0;
+  let baseScore = 0;
+  let boostBonus = 0;
+
+  for (let i = 0; i < snowCells.length; i++) {
+    const cell = snowCells[i];
+    if (cell.cleared) continue;
+    const dx = cell.x - truckX;
+    const dz = cell.z - truckZ;
+    if (dx * dx + dz * dz <= rSq) {
+      cell.depth = 0;
+      cell.cleared = true;
+      clearedCells.push(cell);
+      if (cell.initialDepth >= 2) heavyDriftCleared = true;
+      const depthBonus = cell.initialDepth === 3 ? 6 : cell.initialDepth === 2 ? 4 : 2;
+      baseCoins += depthBonus;
+      baseScore += 12 * depthBonus;
+      if (cell.hidden) {
+        hiddenClearedCount++;
+        baseCoins += 6;
+        baseScore += 80;
+      }
+    }
+  }
+
+  let pickupCoins = 0;
+  let pickupScore = 0;
+  for (let i = 0; i < pickups.length; i++) {
+    const p = pickups[i];
+    if (p.collected) continue;
+    const dx = p.x - truckX;
+    const dz = p.z - truckZ;
+    if (dx * dx + dz * dz <= rSq * 1.15) {
+      p.collected = true;
+      collectedPickups.push(p);
+      if (p.kind === 'cocoa') {
+        pickupCoins += 8;
+        pickupScore += 140;
+        boostBonus += 0.45;
+      } else {
+        pickupCoins += 14;
+        pickupScore += 220;
+        boostBonus += 0.25;
+      }
+    }
+  }
+
+  const coinsEarned =
+    Math.round(baseCoins * stats.coinMultiplier * (1 + (comboMultiplier - 1) * 0.25)) +
+    pickupCoins;
+  const scoreEarned = Math.round(baseScore * comboMultiplier) + pickupScore;
+
+  return {
+    clearedCells,
+    collectedPickups,
+    heavyDriftCleared,
+    hiddenClearedCount,
+    coinsEarned,
+    scoreEarned,
+    boostBonus,
+  };
+}
+
+export function buildRadarSnapshot(
+  snowCells: SnowCell[],
+  icePatches: IcePatchDef[],
+  activeRescue: { x: number; z: number } | null,
+  truckX: number,
+  truckZ: number,
+  truckYaw: number,
+  centerX: number,
+  centerZ: number,
+  range: number,
+): RadarSnapshot {
+  const dots: RadarDot[] = [];
+  const limit = range * 1.08;
+
+  for (let i = 0; i < snowCells.length; i++) {
+    const cell = snowCells[i];
+    if (cell.cleared) continue;
+    if (Math.abs(cell.x - centerX) > limit || Math.abs(cell.z - centerZ) > limit) continue;
+    dots.push({
+      x: cell.x,
+      z: cell.z,
+      kind: cell.hidden ? 'hidden' : 'snow',
+    });
+  }
+
+  for (let i = 0; i < icePatches.length; i++) {
+    const ice = icePatches[i];
+    if (Math.abs(ice.x - centerX) > limit || Math.abs(ice.z - centerZ) > limit) continue;
+    dots.push({
+      x: ice.x,
+      z: ice.z,
+      kind: 'ice',
+    });
+  }
+
+  if (activeRescue) {
+    dots.push({
+      x: activeRescue.x,
+      z: activeRescue.z,
+      kind: 'rescue',
+    });
+  }
+
+  return {
+    centerX,
+    centerZ,
+    range,
+    truckX,
+    truckZ,
+    truckYaw,
+    dots,
+  };
 }
 
 export function stepUfoPhysics(
@@ -1987,10 +2602,26 @@ export function buildEndlessStage(): StageDef {
     });
   }
 
+  const icePatches: IcePatchDef[] = [];
+  addIcePatchCoords(
+    icePatches,
+    'endless',
+    [
+      [15, 11, 2.0],
+      [7, 15, 1.9],
+      [24, 15, 1.9],
+      [15, 20, 1.85],
+    ],
+    obstacles,
+    spawnWorld.x,
+    spawnWorld.z,
+  );
+
   return {
     id: 100,
     name: 'Tormenta Infinita',
     subtitle: 'La nieve vuelve a caer sin tregua: esquiva autos varados y evita atascarte',
+    biome: 'alpine',
     difficulty: 'dificil',
     difficultyLabel: 'Infinito',
     targetPercent: 100,
@@ -2004,6 +2635,7 @@ export function buildEndlessStage(): StageDef {
     roadTiles,
     snowCells,
     obstacles,
+    icePatches,
     pickups,
   };
 }
@@ -2101,6 +2733,7 @@ export interface RescueChunkData {
   roadTiles: Array<{ x: number; z: number }>;
   snowCells: SnowCell[];
   obstacles: ObstacleDef[];
+  icePatches: IcePatchDef[];
   pickups: PickupDef[];
   rescueMission: RescueMissionDef | null;
 }
@@ -2112,6 +2745,7 @@ export function generateRescueChunk(
   const roadTiles: Array<{ x: number; z: number }> = [];
   const snowCells: SnowCell[] = [];
   const obstacles: ObstacleDef[] = [];
+  const icePatches: IcePatchDef[] = [];
   const pickups: PickupDef[] = [];
 
   // Road goes forward toward -Z: chunk 0 covers gz = 4 down to -7; chunk k covers (-k*12 + 4) .. (-k*12 - 7)
@@ -2369,6 +3003,21 @@ export function generateRescueChunk(
         }
       : null;
 
+  // Black ice patch on alternating road chunks
+  if (chunkIndex >= 2 && chunkIndex % 2 === 0) {
+    const ix = ((hash >> 5) % 2 === 0 ? -1 : 1) * 1.9;
+    const iz = midZ + 3.4;
+    if (!obstacles.some((o) => Math.hypot(o.x - ix, o.z - iz) < o.radius + 1.4)) {
+      icePatches.push({
+        id: `r-ice-${chunkIndex}`,
+        x: ix,
+        z: iz,
+        radius: 1.9,
+        chunkIndex,
+      });
+    }
+  }
+
   return {
     chunkIndex,
     zMin,
@@ -2376,6 +3025,7 @@ export function generateRescueChunk(
     roadTiles,
     snowCells,
     obstacles,
+    icePatches,
     pickups,
     rescueMission,
   };

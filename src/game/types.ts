@@ -10,7 +10,9 @@ export type LightPhaseId = 'morning' | 'sunset' | 'twilight' | 'night';
 
 export type WeatherKind = 'clear' | 'flurry' | 'snowstorm';
 
-export type VehicleId = 'truck' | 'ufo';
+export type VehicleId = 'truck' | 'ufo' | 'snowmobile' | 'crawler';
+
+export type StageBiome = 'alpine' | 'highway' | 'christmas' | 'lunar';
 
 export interface VehicleDef {
   id: VehicleId;
@@ -18,6 +20,10 @@ export interface VehicleDef {
   tagline: string;
   handlingBadge: string;
   canPivotInPlace: boolean;
+  unlockCost: number;
+  iceImmune?: boolean;
+  deepSnowBreaker?: boolean;
+  hasSpecialBeam?: boolean;
   traits: string[];
 }
 
@@ -48,6 +54,7 @@ export interface TruckStats {
   heatRadius: number;
   comboDuration: number;
   coinMultiplier: number;
+  deepSnowBreaker?: boolean;
 }
 
 export interface SnowCell {
@@ -78,6 +85,14 @@ export interface ObstacleDef {
   destroyed?: boolean;
   hp?: number;
   maxHp?: number;
+  chunkIndex?: number;
+}
+
+export interface IcePatchDef {
+  id: string;
+  x: number;
+  z: number;
+  radius: number;
   chunkIndex?: number;
 }
 
@@ -121,11 +136,14 @@ export interface StageDef {
   id: number;
   name: string;
   subtitle: string;
+  biome: StageBiome;
   difficulty: DifficultyTier;
   difficultyLabel: string;
   targetPercent: number;
   maxDestructionPercent: number;
   daylightDuration: number;
+  initialTimeOffset?: number;
+  gravityScale?: number;
   gridSize: number;
   cellSize: number;
   spawnX: number;
@@ -134,6 +152,7 @@ export interface StageDef {
   roadTiles: Set<string>;
   snowCells: SnowCell[];
   obstacles: ObstacleDef[];
+  icePatches: IcePatchDef[];
   pickups: PickupDef[];
 }
 
@@ -147,6 +166,7 @@ export interface StageSummaryItem {
   id: number;
   name: string;
   subtitle: string;
+  biome: StageBiome;
   difficulty: DifficultyTier;
   difficultyLabel: string;
   targetPercent: number;
@@ -165,6 +185,22 @@ export interface ComboState {
   bestMultiplier: number;
 }
 
+export interface RadarDot {
+  x: number;
+  z: number;
+  kind: 'snow' | 'hidden' | 'rescue' | 'ice';
+}
+
+export interface RadarSnapshot {
+  centerX: number;
+  centerZ: number;
+  range: number;
+  truckX: number;
+  truckZ: number;
+  truckYaw: number;
+  dots: RadarDot[];
+}
+
 export interface HudSnapshot {
   phase: GamePhase;
   outcome: GameOutcome;
@@ -173,6 +209,7 @@ export interface HudSnapshot {
   stageIndex: number;
   stageName: string;
   stageSubtitle: string;
+  biome: StageBiome;
   difficultyLabel: string;
   clearedCount: number;
   totalCount: number;
@@ -187,12 +224,14 @@ export interface HudSnapshot {
   vehicleHealth: number;
   stuckPercent: number;
   isBoggedDown: boolean;
+  onBlackIce: boolean;
   rescuesCompleted: number;
   distanceMeters: number;
   totalBlocksCleared: number;
   activeRescue: ActiveRescueHud | null;
   stars: number;
   coins: number;
+  bankedCoins: number;
   stageCoinsEarned: number;
   score: number;
   bestScore: number;
@@ -202,6 +241,7 @@ export interface HudSnapshot {
   bestCombo: number;
   boostCharge: number; // 0..1
   isBoosting: boolean;
+  ufoBeamCharge: number; // 0..1
   elapsedSeconds: number;
   lightPhase: LightPhaseId;
   lightPhaseLabel: string;
@@ -214,7 +254,9 @@ export interface HudSnapshot {
   upgrades: UpgradeLevels;
   vehicleId: VehicleId;
   vehicleName: string;
+  unlockedVehicles: VehicleId[];
   muted: boolean;
   cameraPreset: number;
   lastEventBanner: string | null;
+  radar: RadarSnapshot;
 }

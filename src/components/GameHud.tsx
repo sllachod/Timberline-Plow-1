@@ -1,17 +1,21 @@
 import React from 'react';
 import { canAffordUpgrade, getUpgradeCost, UPGRADE_DEFS } from '../game/logic';
 import type { HudSnapshot, LightPhaseId, UpgradeKey, WeatherKind } from '../game/types';
+import { MiniRadar } from './MiniRadar';
 import { MobileControls, type MobileControlMode } from './MobileControls';
 
 interface GameHudProps {
   hud: HudSnapshot;
   dockOpen: boolean;
+  radarOpen: boolean;
   isMobileLayout: boolean;
   isLandscapeCompact: boolean;
   mobileControlMode: MobileControlMode;
   onMobileControlModeChange: (mode: MobileControlMode) => void;
   onToggleDock: () => void;
+  onToggleRadar: () => void;
   onBuyUpgrade: (key: UpgradeKey) => void;
+  onTriggerUfoBeam: () => void;
   onToggleMute: () => void;
   onRotateCameraLeft: () => void;
   onCycleCamera: () => void;
@@ -186,12 +190,15 @@ function formatClock(totalSeconds: number): string {
 export const GameHud: React.FC<GameHudProps> = ({
   hud,
   dockOpen,
+  radarOpen,
   isMobileLayout,
   isLandscapeCompact,
   mobileControlMode,
   onMobileControlModeChange,
   onToggleDock,
+  onToggleRadar,
   onBuyUpgrade,
+  onTriggerUfoBeam,
   onToggleMute,
   onRotateCameraLeft,
   onCycleCamera,
@@ -277,6 +284,31 @@ export const GameHud: React.FC<GameHudProps> = ({
               />
             </div>
           </div>
+          {hud.vehicleId === 'ufo' && (
+            <>
+              <span className="text-[#a89078]/50">|</span>
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="desktop-ufo-beam-btn"
+                disabled={hud.ufoBeamCharge < 0.99}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onTriggerUfoBeam();
+                }}
+                className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider transition-colors ${
+                  hud.ufoBeamCharge >= 0.99
+                    ? 'cursor-pointer bg-[#0284c7] text-[#fffbeb] hover:bg-[#0369a1]'
+                    : 'cursor-not-allowed bg-[#1f1611] text-[#94a3b8]'
+                }`}
+              >
+                <span>RAYO [F]</span>
+                <span className="tabular-nums text-[#bae6fd]">
+                  {Math.round(hud.ufoBeamCharge * 100)}%
+                </span>
+              </button>
+            </>
+          )}
           <span className="text-[#a89078]/50">|</span>
         </>
       )}
@@ -394,16 +426,17 @@ export const GameHud: React.FC<GameHudProps> = ({
       {/* TOP BAR + CENTER FLOW BANNER */}
       <div className="flex flex-col gap-1">
         <div className="flex items-start justify-between gap-2">
-          {/* Top-Left: Compact Alpine Telemetry Plaque */}
-          <div
-            className={`lodge-panel rounded-xl border text-[#fff8eb] ${
-              isLandscapeCompact
-                ? 'w-[236px] px-2.5 py-1.5'
-                : isMobileLayout
-                ? 'w-[206px] px-2.5 py-1.5'
-                : 'w-[264px] px-3 py-2'
-            }`}
-          >
+          {/* Top-Left Stack: Compact Alpine Telemetry Plaque + Toggleable Snow Radar */}
+          <div className="flex flex-col items-start gap-1.5">
+            <div
+              className={`lodge-panel rounded-xl border text-[#fff8eb] ${
+                isLandscapeCompact
+                  ? 'w-[236px] px-2.5 py-1.5'
+                  : isMobileLayout
+                  ? 'w-[206px] px-2.5 py-1.5'
+                  : 'w-[264px] px-3 py-2'
+              }`}
+            >
             {/* Line 1: Stage Name & Target / Survival Clock */}
             <div className="flex items-baseline justify-between gap-1.5">
               <div className="flex items-baseline gap-1 min-w-0">
@@ -651,6 +684,18 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </span>
               </div>
             </div>
+
+            {hud.onBlackIce && (
+              <div
+                data-testid="hud-black-ice-alert"
+                className="mt-1 rounded-md border border-[#60a5fa]/65 bg-[#1e3a8a]/75 px-1.5 py-0.5 text-center text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-[#dbeafe]"
+              >
+                ¡Hielo Negro! Agarre reducido
+              </div>
+            )}
+          </div>
+
+          {radarOpen && <MiniRadar radar={hud.radar} compact={isMobileLayout} />}
           </div>
 
           {/* Top-Right Column: Utility Buttons + Streak & Alert Banners Underneath */}
@@ -727,6 +772,30 @@ export const GameHud: React.FC<GameHudProps> = ({
               <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 sm:h-4 sm:w-4" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M3 12a9 9 0 0 1 15-6.7L21 8" strokeLinecap="round" />
                 <path d="M21 3v5h-5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="hud-toggle-radar"
+              aria-label={radarOpen ? 'Ocultar Radar (Tab)' : 'Mostrar Radar (Tab)'}
+              title={radarOpen ? 'Ocultar Radar (Tab)' : 'Mostrar Radar (Tab)'}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleRadar();
+              }}
+              className={`flex h-7 w-7 sm:h-8 sm:w-8 lg:h-9 lg:w-9 cursor-pointer items-center justify-center rounded-lg border shadow-md transition-transform hover:-translate-y-0.5 ${
+                radarOpen
+                  ? 'border-[#7dd3fc] bg-[#1d3f54] text-[#bae6fd]'
+                  : 'btn-cedar text-[#f5e6cc]'
+              }`}
+            >
+              <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 sm:h-4 sm:w-4" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="8.5" />
+                <circle cx="12" cy="12" r="4" strokeOpacity="0.65" />
+                <path d="M12 12 L17.5 6.5" strokeLinecap="round" />
+                <circle cx="12" cy="12" r="1.4" fill="currentColor" />
               </svg>
             </button>
 
@@ -895,8 +964,11 @@ export const GameHud: React.FC<GameHudProps> = ({
               isLandscape={true}
               isBoosting={hud.isBoosting}
               boostCharge={hud.boostCharge}
+              hasUfoBeam={hud.vehicleId === 'ufo'}
+              ufoBeamCharge={hud.ufoBeamCharge}
               onAnalogControl={onAnalogControl}
               onBoostChange={handleBoostChange}
+              onUfoBeam={onTriggerUfoBeam}
               centerSlot={
                 <div className="flex flex-col items-center gap-1">
                   {modeSwitcher}
@@ -919,8 +991,11 @@ export const GameHud: React.FC<GameHudProps> = ({
               isLandscape={false}
               isBoosting={hud.isBoosting}
               boostCharge={hud.boostCharge}
+              hasUfoBeam={hud.vehicleId === 'ufo'}
+              ufoBeamCharge={hud.ufoBeamCharge}
               onAnalogControl={onAnalogControl}
               onBoostChange={handleBoostChange}
+              onUfoBeam={onTriggerUfoBeam}
             />
           </div>
         )

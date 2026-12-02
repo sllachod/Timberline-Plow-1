@@ -1032,7 +1032,11 @@ export function createCabin(variant: number, textures: ProceduralTextures): THRE
   return group;
 }
 
-export function createPineTree(variant: number, textures: ProceduralTextures): THREE.Group {
+export function createPineTree(
+  variant: number,
+  textures: ProceduralTextures,
+  festive = false,
+): THREE.Group {
   const group = new THREE.Group();
 
   const shadow = new THREE.Mesh(
@@ -1083,6 +1087,43 @@ export function createPineTree(variant: number, textures: ProceduralTextures): T
     snowCap.position.y = tier.y + tier.h * 0.28;
     group.add(snowCap);
   });
+
+  if (festive) {
+    const ornamentPalette = [0xef4444, 0xfbbf24, 0x38bdf8, 0x22c55e];
+    const bulbGeo = new THREE.SphereGeometry(0.09, 8, 8);
+    tiers.forEach((tier, tIdx) => {
+      const count = 4 - tIdx;
+      for (let k = 0; k < count; k++) {
+        const ang = (k / count) * Math.PI * 2 + tIdx * 0.8 + variant;
+        const hex = ornamentPalette[(k + tIdx + variant) % ornamentPalette.length];
+        const bulbMat = new THREE.MeshStandardMaterial({
+          name: 'night-emissive',
+          color: hex,
+          emissive: hex,
+          emissiveIntensity: 1.5,
+          roughness: 0.2,
+        });
+        const bulb = new THREE.Mesh(bulbGeo, bulbMat);
+        bulb.position.set(
+          Math.cos(ang) * tier.r * 0.72,
+          tier.y - tier.h * 0.2,
+          Math.sin(ang) * tier.r * 0.72,
+        );
+        group.add(bulb);
+      }
+    });
+
+    const starMat = new THREE.MeshStandardMaterial({
+      name: 'night-emissive',
+      color: 0xfde047,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 1.85,
+      roughness: 0.2,
+    });
+    const topper = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), starMat);
+    topper.position.y = 3.82;
+    group.add(topper);
+  }
 
   return group;
 }
@@ -1180,17 +1221,19 @@ export function createSnowman(): THREE.Group {
   return group;
 }
 
-export function createBoulder(): THREE.Group {
+export function createBoulder(lunar = false): THREE.Group {
   const group = new THREE.Group();
   const rockMat = new THREE.MeshStandardMaterial({
-    color: 0x6f798a,
-    roughness: 0.88,
-    metalness: 0.05,
+    color: lunar ? 0x4b4663 : 0x6f798a,
+    roughness: lunar ? 0.92 : 0.88,
+    metalness: lunar ? 0.14 : 0.05,
     flatShading: true,
   });
   const snowMat = new THREE.MeshStandardMaterial({
-    color: 0xf1f6fd,
-    roughness: 0.65,
+    color: lunar ? 0xc7d2fe : 0xf1f6fd,
+    emissive: lunar ? 0x312e81 : 0x000000,
+    emissiveIntensity: lunar ? 0.35 : 0,
+    roughness: 0.55,
   });
 
   const main = new THREE.Mesh(new THREE.DodecahedronGeometry(0.75, 1), rockMat);
@@ -1205,7 +1248,10 @@ export function createBoulder(): THREE.Group {
   side.castShadow = true;
   group.add(side);
 
-  const snowCap = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.48), snowMat);
+  const snowCap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.55, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.48),
+    snowMat,
+  );
   snowCap.scale.set(1.1, 0.55, 0.95);
   snowCap.position.y = 0.72;
   group.add(snowCap);
@@ -1419,4 +1465,535 @@ export function createRescueBeaconRing(): THREE.Group {
 
   return group;
 }
+
+export function createBlackIceMesh(radius: number): THREE.Group {
+  const group = new THREE.Group();
+
+  const iceDisc = new THREE.Mesh(
+    new THREE.CircleGeometry(radius, 28).rotateX(-Math.PI / 2),
+    new THREE.MeshPhysicalMaterial({
+      color: 0x102136,
+      roughness: 0.06,
+      metalness: 0.42,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      reflectivity: 1.0,
+      transparent: true,
+      opacity: 0.84,
+      depthWrite: false,
+    }),
+  );
+  iceDisc.position.y = 0.075;
+  iceDisc.receiveShadow = true;
+  group.add(iceDisc);
+
+  const frostRim = new THREE.Mesh(
+    new THREE.RingGeometry(radius * 0.86, radius * 1.02, 28).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0.42,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  frostRim.position.y = 0.08;
+  group.add(frostRim);
+
+  return group;
+}
+
+export function createSnowmobilePlow(textures: ProceduralTextures): PlowTruckRig {
+  const root = new THREE.Group();
+
+  const shadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.7, 3.8).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({
+      map: textures.contactShadow,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.48,
+    }),
+  );
+  shadow.position.y = 0.025;
+  root.add(shadow);
+
+  const cowlMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf97316, // Agile racing tangerine
+    roughness: 0.22,
+    metalness: 0.25,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.14,
+  });
+  const slateMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.65,
+    metalness: 0.35,
+  });
+  const shieldMat = new THREE.MeshPhysicalMaterial({
+    color: 0x7dd3fc,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.28,
+    roughness: 0.08,
+    transparent: true,
+    opacity: 0.65,
+  });
+  const bladeYellowMat = new THREE.MeshStandardMaterial({
+    color: 0xfacc15,
+    roughness: 0.34,
+    metalness: 0.3,
+  });
+  const heatedEdgeMat = new THREE.MeshStandardMaterial({
+    color: 0x333842,
+    emissive: 0xff6b1a,
+    emissiveIntensity: 0,
+    roughness: 0.45,
+    metalness: 0.55,
+  });
+
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  // Rear caterpillar track
+  const track = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.34, 1.45), slateMat);
+  track.position.set(0, 0.2, -0.58);
+  track.castShadow = true;
+  bodyGroup.add(track);
+
+  // Main sleek cowling & nose
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.44, 1.56), cowlMat);
+  hull.position.set(0, 0.56, 0.22);
+  hull.castShadow = true;
+  bodyGroup.add(hull);
+
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.26, 0.96), slateMat);
+  seat.position.set(0, 0.84, -0.45);
+  seat.castShadow = true;
+  bodyGroup.add(seat);
+
+  const windshield = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.36, 0.08), shieldMat);
+  windshield.position.set(0, 0.96, 0.38);
+  windshield.rotation.x = -0.55;
+  bodyGroup.add(windshield);
+
+  // Rider wearing warm winter jacket & goggles
+  const riderTorso = new THREE.Mesh(
+    new THREE.BoxGeometry(0.42, 0.46, 0.34),
+    new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.65 }),
+  );
+  riderTorso.position.set(0, 1.12, -0.25);
+  riderTorso.rotation.x = 0.22;
+  riderTorso.castShadow = true;
+  bodyGroup.add(riderTorso);
+
+  const helmet = new THREE.Mesh(
+    new THREE.SphereGeometry(0.18, 12, 10),
+    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.28 }),
+  );
+  helmet.position.set(0, 1.44, -0.18);
+  helmet.castShadow = true;
+  bodyGroup.add(helmet);
+
+  const thermosBadge = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.14, 0.16, 0.36, 12),
+    new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.3,
+      roughness: 0.3,
+      metalness: 0.5,
+    }),
+  );
+  thermosBadge.position.set(0, 0.88, -1.06);
+  bodyGroup.add(thermosBadge);
+
+  // Twin turbo exhausts
+  const exhaustStacks: THREE.Mesh[] = [];
+  const pipeGeo = new THREE.CylinderGeometry(0.06, 0.075, 0.45, 10);
+  const pipeMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.82, roughness: 0.2 });
+  [-0.24, 0.24].forEach((px) => {
+    const pipe = new THREE.Mesh(pipeGeo, pipeMat);
+    pipe.position.set(px, 0.72, -1.0);
+    pipe.rotation.x = -0.7;
+    bodyGroup.add(pipe);
+    exhaustStacks.push(pipe);
+  });
+
+  // Amber beacon
+  const beaconPivot = new THREE.Group();
+  beaconPivot.position.set(0, 1.06, -0.95);
+  bodyGroup.add(beaconPivot);
+  const beaconMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 1.5,
+  });
+  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.16, 10), beaconMat);
+  beaconPivot.add(beacon);
+
+  // Front Steering Skis
+  const frontWheelSteers: THREE.Group[] = [];
+  const wheels: THREE.Group[] = [];
+  const skiGeo = new THREE.BoxGeometry(0.2, 0.07, 1.05);
+  [-0.58, 0.58].forEach((sx) => {
+    const steerGroup = new THREE.Group();
+    steerGroup.position.set(sx, 0.08, 0.92);
+    const ski = new THREE.Mesh(skiGeo, slateMat);
+    ski.castShadow = true;
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.07, 0.22), cowlMat);
+    tip.position.set(0, 0.06, 0.58);
+    tip.rotation.x = -0.5;
+    steerGroup.add(ski, tip);
+    root.add(steerGroup);
+    frontWheelSteers.push(steerGroup);
+  });
+
+  // Headlight + ground light pool
+  const headlightSpot = new THREE.SpotLight(0xffe6a3, 0, 26, Math.PI / 4.2, 0.58, 1.35);
+  headlightSpot.position.set(0, 0.85, 0.98);
+  headlightSpot.target.position.set(0, 0, 10);
+  root.add(headlightSpot, headlightSpot.target);
+
+  const headlightPoolMat = new THREE.MeshBasicMaterial({
+    color: 0xffeba8,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  const headlightPool = new THREE.Mesh(
+    new THREE.ConeGeometry(3.2, 8.8, 22, 1, true).rotateX(Math.PI / 2),
+    headlightPoolMat,
+  );
+  headlightPool.position.set(0, 0.08, 5.2);
+  headlightPool.scale.set(1, 0.02, 1);
+  root.add(headlightPool);
+
+  // Compact agile snow blade
+  const bladeGroup = new THREE.Group();
+  bladeGroup.position.set(0, 0.1, 1.56);
+  root.add(bladeGroup);
+
+  const bladeMain = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.48, 0.14), bladeYellowMat);
+  bladeMain.position.y = 0.24;
+  bladeMain.castShadow = true;
+  bladeGroup.add(bladeMain);
+
+  const bladeEdge = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.1, 0.16), heatedEdgeMat);
+  bladeEdge.position.y = 0.05;
+  bladeGroup.add(bladeEdge);
+
+  const bladeWings: THREE.Mesh[] = [];
+  [-1.28, 1.28].forEach((wx, idx) => {
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.46, 0.14), bladeYellowMat);
+    wing.position.set(wx, 0.23, 0.08);
+    wing.rotation.y = idx === 0 ? 0.35 : -0.35;
+    bladeGroup.add(wing);
+    bladeWings.push(wing);
+  });
+
+  const applyUpgrades = (upgrades: UpgradeLevels) => {
+    const scaleX = 0.82 + upgrades.blade * 0.24;
+    bladeGroup.scale.set(scaleX, 1, 1);
+    exhaustStacks.forEach((p) => {
+      const s = 0.9 + upgrades.engine * 0.2;
+      p.scale.set(s, s, s);
+    });
+    heatedEdgeMat.emissiveIntensity = upgrades.heater > 0 ? 0.45 + upgrades.heater * 0.45 : 0;
+    heatedEdgeMat.color.setHex(upgrades.heater > 0 ? 0x5c2d16 : 0x333842);
+    thermosBadge.scale.setScalar(0.8 + upgrades.thermos * 0.18);
+  };
+
+  const updateVisuals = (
+    dt: number,
+    speed: number,
+    steerAngle: number,
+    yawRate: number,
+    accelRate: number,
+    isBoosting: boolean,
+    isPlowing: boolean,
+  ) => {
+    frontWheelSteers.forEach((g) => {
+      g.rotation.y = THREE.MathUtils.damp(g.rotation.y, steerAngle * 0.9, 14, dt);
+    });
+    bodyGroup.rotation.z = THREE.MathUtils.damp(
+      bodyGroup.rotation.z,
+      THREE.MathUtils.clamp(-yawRate * 0.065, -0.22, 0.22),
+      10,
+      dt,
+    );
+    bodyGroup.rotation.x = THREE.MathUtils.damp(
+      bodyGroup.rotation.x,
+      THREE.MathUtils.clamp(-accelRate * 0.008 - (isBoosting ? 0.05 : 0), -0.1, 0.1),
+      10,
+      dt,
+    );
+    bladeGroup.position.y = THREE.MathUtils.damp(bladeGroup.position.y, isPlowing ? 0.06 : 0.11, 14, dt);
+    beaconPivot.rotation.y += dt * (isBoosting ? 12 : 6 + Math.abs(speed) * 0.4);
+  };
+
+  const setLightingState = (
+    headlightIntensity: number,
+    headlightPoolOpacity: number,
+    emissiveScale: number,
+  ) => {
+    headlightSpot.intensity = headlightIntensity;
+    headlightPoolMat.opacity = headlightPoolOpacity;
+    beaconMat.emissiveIntensity = 1.2 + emissiveScale * 0.7;
+  };
+
+  return {
+    root,
+    bodyGroup,
+    bladeGroup,
+    bladeWings,
+    heatedEdgeMat,
+    exhaustStacks,
+    beaconPivot,
+    frontWheelSteers,
+    wheels,
+    thermosBadge,
+    applyUpgrades,
+    setLightingState,
+    updateVisuals,
+  };
+}
+
+export function createCrawlerPlow(textures: ProceduralTextures): PlowTruckRig {
+  const root = new THREE.Group();
+
+  const shadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.2, 4.9).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({
+      map: textures.contactShadow,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.58,
+    }),
+  );
+  shadow.position.y = 0.025;
+  root.add(shadow);
+
+  const armorMat = new THREE.MeshPhysicalMaterial({
+    color: 0xd97706, // Heavy industrial amber-ochre armor
+    roughness: 0.36,
+    metalness: 0.32,
+    clearcoat: 0.45,
+  });
+  const treadMat = new THREE.MeshStandardMaterial({
+    color: 0x181c24,
+    roughness: 0.9,
+    metalness: 0.15,
+  });
+  const darkSteelMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    roughness: 0.55,
+    metalness: 0.65,
+  });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0xffd796,
+    emissive: 0xffa73b,
+    emissiveIntensity: 0.48,
+    roughness: 0.15,
+  });
+  const heatedEdgeMat = new THREE.MeshStandardMaterial({
+    color: 0x333842,
+    emissive: 0xff6b1a,
+    emissiveIntensity: 0,
+    roughness: 0.45,
+    metalness: 0.55,
+  });
+  const bladeYellowMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    roughness: 0.35,
+    metalness: 0.35,
+  });
+
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  // Heavy twin armored caterpillar treads + bogie rollers
+  const wheels: THREE.Group[] = [];
+  const frontWheelSteers: THREE.Group[] = [];
+  const rollerGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.42, 12);
+  rollerGeo.rotateZ(Math.PI / 2);
+
+  [-0.92, 0.92].forEach((tx) => {
+    const treadBelt = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.58, 2.86), treadMat);
+    treadBelt.position.set(tx, 0.32, -0.05);
+    treadBelt.castShadow = true;
+    treadBelt.receiveShadow = true;
+    root.add(treadBelt);
+
+    const armorSkirt = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.22, 2.7), darkSteelMat);
+    armorSkirt.position.set(tx, 0.62, -0.05);
+    bodyGroup.add(armorSkirt);
+
+    [-1.1, -0.35, 0.35, 1.05].forEach((rz) => {
+      const rollerGroup = new THREE.Group();
+      rollerGroup.position.set(tx, 0.28, rz);
+      const roller = new THREE.Mesh(rollerGeo, darkSteelMat);
+      rollerGroup.add(roller);
+      root.add(rollerGroup);
+      wheels.push(rollerGroup);
+    });
+  });
+
+  // Heavy armored lower hull & cab
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.45, 2.65), darkSteelMat);
+  deck.position.set(0, 0.72, -0.05);
+  deck.castShadow = true;
+  bodyGroup.add(deck);
+
+  const hood = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.55, 1.05), armorMat);
+  hood.position.set(0, 1.06, 0.72);
+  hood.castShadow = true;
+  bodyGroup.add(hood);
+
+  const cab = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.88, 1.18), armorMat);
+  cab.position.set(0, 1.38, -0.18);
+  cab.castShadow = true;
+  bodyGroup.add(cab);
+
+  const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.42, 0.08), glassMat);
+  windshield.position.set(0, 1.5, 0.42);
+  bodyGroup.add(windshield);
+
+  const thermosBadge = new THREE.Mesh(
+    new THREE.BoxGeometry(1.18, 0.55, 0.85),
+    new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.25,
+      roughness: 0.35,
+      metalness: 0.45,
+    }),
+  );
+  thermosBadge.position.set(0, 1.22, -1.04);
+  thermosBadge.castShadow = true;
+  bodyGroup.add(thermosBadge);
+
+  // Twin heavy exhaust stacks
+  const exhaustStacks: THREE.Mesh[] = [];
+  const stackGeo = new THREE.CylinderGeometry(0.08, 0.1, 0.85, 10);
+  [-0.78, 0.78].forEach((sx) => {
+    const stack = new THREE.Mesh(stackGeo, darkSteelMat);
+    stack.position.set(sx, 1.65, -0.78);
+    stack.castShadow = true;
+    bodyGroup.add(stack);
+    exhaustStacks.push(stack);
+  });
+
+  // Roof beacon
+  const beaconPivot = new THREE.Group();
+  beaconPivot.position.set(0, 1.9, -0.15);
+  bodyGroup.add(beaconPivot);
+  const beaconMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 1.6,
+  });
+  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 0.2, 12), beaconMat);
+  beaconPivot.add(beacon);
+
+  // Powerful headlight spotlight
+  const headlightSpot = new THREE.SpotLight(0xffe6a3, 0, 28, Math.PI / 4, 0.55, 1.3);
+  headlightSpot.position.set(0, 1.45, 1.25);
+  headlightSpot.target.position.set(0, 0, 11);
+  root.add(headlightSpot, headlightSpot.target);
+
+  const headlightPoolMat = new THREE.MeshBasicMaterial({
+    color: 0xffeba8,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  const headlightPool = new THREE.Mesh(
+    new THREE.ConeGeometry(4.2, 10.5, 22, 1, true).rotateX(Math.PI / 2),
+    headlightPoolMat,
+  );
+  headlightPool.position.set(0, 0.08, 6.0);
+  headlightPool.scale.set(1, 0.02, 1);
+  root.add(headlightPool);
+
+  // Heavy V-Plow front blade
+  const bladeGroup = new THREE.Group();
+  bladeGroup.position.set(0, 0.12, 1.72);
+  root.add(bladeGroup);
+
+  const bladeWings: THREE.Mesh[] = [];
+  [-0.95, 0.95].forEach((wx, idx) => {
+    const vSide = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.68, 0.18), bladeYellowMat);
+    vSide.position.set(wx, 0.34, 0.12);
+    vSide.rotation.y = idx === 0 ? 0.24 : -0.24;
+    vSide.castShadow = true;
+    bladeGroup.add(vSide);
+
+    const edge = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.12, 0.2), heatedEdgeMat);
+    edge.position.set(wx, 0.07, 0.13);
+    edge.rotation.y = idx === 0 ? 0.24 : -0.24;
+    bladeGroup.add(edge);
+    bladeWings.push(vSide);
+  });
+
+  const applyUpgrades = (upgrades: UpgradeLevels) => {
+    const scaleX = 1.14 + upgrades.blade * 0.25;
+    bladeGroup.scale.set(scaleX, 1, 1);
+    exhaustStacks.forEach((s) => {
+      const sc = 1 + upgrades.engine * 0.18;
+      s.scale.set(sc, sc, sc);
+    });
+    heatedEdgeMat.emissiveIntensity = upgrades.heater > 0 ? 0.5 + upgrades.heater * 0.45 : 0;
+    heatedEdgeMat.color.setHex(upgrades.heater > 0 ? 0x5c2d16 : 0x333842);
+    thermosBadge.scale.setScalar(0.85 + upgrades.thermos * 0.14);
+  };
+
+  const updateVisuals = (
+    dt: number,
+    speed: number,
+    _steerAngle: number,
+    _yawRate: number,
+    accelRate: number,
+    isBoosting: boolean,
+    isPlowing: boolean,
+  ) => {
+    wheels.forEach((w) => {
+      w.rotation.x += speed * dt * 2.1;
+    });
+    bodyGroup.rotation.x = THREE.MathUtils.damp(
+      bodyGroup.rotation.x,
+      THREE.MathUtils.clamp(-accelRate * 0.004, -0.05, 0.05),
+      8,
+      dt,
+    );
+    bladeGroup.position.y = THREE.MathUtils.damp(bladeGroup.position.y, isPlowing ? 0.08 : 0.14, 12, dt);
+    beaconPivot.rotation.y += dt * (isBoosting ? 10 : 5);
+  };
+
+  const setLightingState = (
+    headlightIntensity: number,
+    headlightPoolOpacity: number,
+    emissiveScale: number,
+  ) => {
+    headlightSpot.intensity = headlightIntensity;
+    headlightPoolMat.opacity = headlightPoolOpacity;
+    beaconMat.emissiveIntensity = 1.2 + emissiveScale * 0.7;
+  };
+
+  return {
+    root,
+    bodyGroup,
+    bladeGroup,
+    bladeWings,
+    heatedEdgeMat,
+    exhaustStacks,
+    beaconPivot,
+    frontWheelSteers,
+    wheels,
+    thermosBadge,
+    applyUpgrades,
+    setLightingState,
+    updateVisuals,
+  };
+}
+
 

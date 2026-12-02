@@ -4,13 +4,16 @@ import { CozyAudioEngine } from '../audio/synth';
 import {
   applyCarCollisionPenalty,
   applyDestructionPenalty,
+  applyUfoBeamPulse,
   buildEndlessStage,
+  buildRadarSnapshot,
   buildStage,
   canAffordUpgrade,
   CELL_SIZE,
   computeCollisionVehicleDamage,
   computeDaylightCycle,
   computeDynamicWeather,
+  computeEffectiveGrip,
   computeInfiniteDaylightElapsed,
   computeSpatialListenerFromCamera,
   computeStarRating,
@@ -28,10 +31,12 @@ import {
   getUpgradeCost,
   getVehicleDef,
   HALF_WORLD,
+  isOnBlackIce,
   RESCUE_CHUNK_LENGTH,
   type RescueChunkData,
   RESCUE_ROAD_HALF_WIDTH,
   resolveObstacleCollisions,
+  STAGE_METADATA,
   stepCombo,
   stepEndlessSnowRegrowth,
   stepStuckMeter,
@@ -47,6 +52,7 @@ import type {
   GameOutcome,
   GamePhase,
   HudSnapshot,
+  IcePatchDef,
   InfiniteDefeatReason,
   LightPhaseId,
   RescueMissionDef,
@@ -59,13 +65,16 @@ import type {
   WeatherKind,
 } from '../game/types';
 import {
+  createBlackIceMesh,
   createBoulder,
   createCabin,
+  createCrawlerPlow,
   createPickupMesh,
   createPineTree,
   createPlowTruck,
   createRescueBeaconRing,
   createSnowman,
+  createSnowmobilePlow,
   createStrandedCar,
   createStreetLamp,
   createUfoPlow,
@@ -109,6 +118,8 @@ interface AmbientFlake {
 const STAGE_RECORDS_STORAGE_KEY = 'timberline_plow_stages_v1';
 const VEHICLE_STORAGE_KEY = 'timberline_plow_vehicle_v1';
 const INFINITE_RECORDS_STORAGE_KEY = 'timberline_infinite_records_v1';
+const BANK_COINS_STORAGE_KEY = 'timberline_bank_coins_v1';
+const UNLOCKED_VEHICLES_STORAGE_KEY = 'timberline_unlocked_vehicles_v1';
 
 const DEFAULT_CAMERA_ANGLE = Math.PI * 0.25;
 const DEFAULT_CAMERA_PITCH = 0.66;
@@ -200,8 +211,10 @@ export class SnowWorld {
   private curbInstanced: THREE.InstancedMesh | null = null;
   private pickupMeshes: Map<string, THREE.Group> = new Map();
   private obstacleMeshes: Map<string, THREE.Group> = new Map();
+  private iceMeshes: Map<string, THREE.Group> = new Map();
   private nightEmissiveMats: Array<{ mat: THREE.MeshStandardMaterial; base: number }> = [];
   private nightHaloMats: Array<{ mat: THREE.MeshBasicMaterial; base: number }> = [];
+  private beamRings: Array<{ mesh: THREE.Mesh; life: number; maxLife: number }> = [];
   private fallingProps: Array<{
     mesh: THREE.Group;
     vx: number;
@@ -247,8 +260,10 @@ export class SnowWorld {
     bestRescueDistance: 0,
   };
   private selectedVehicle: VehicleId = 'truck';
+  private unlockedVehicles: Set<VehicleId> = new Set(['truck', 'ufo']);
   private upgrades: UpgradeLevels = createInitialUpgrades();
   private coins = 0;
+  private bankedCoins = 0;
   private stageCoinsEarned = 0;
   private score = 0;
   private bestScore = 0;
@@ -273,6 +288,8 @@ export class SnowWorld {
   private vehicleHealth = 100;
   private stuckPercent = 0;
   private isBoggedDown = false;
+  private onBlackIce = false;
+  private lastOnBlackIce = false;
   private rescuesCompleted = 0;
   private distanceMeters = 0;
   private totalBlocksCleared = 0;
@@ -293,6 +310,7 @@ export class SnowWorld {
   private truckYawRate = 0;
   private boostCharge = 1.0;
   private isBoosting = false;
+  private ufoBeamCharge = 1.0;
   private hitstopTimer = 0;
   private cabinHitCooldown = 0;
   private carHitCooldown = 0;
@@ -336,12 +354,31 @@ export class SnowWorld {
       typeof window !== 'undefined' && Math.min(window.innerWidth, window.innerHeight) < 900;
     this.isMobilePerfTier = !this.isSoftwareGl && (isCoarsePointer || isCompactViewport);
 
-    // Load saved best score, selected vehicle, infinite records, & per-stage records safely
+    // Load saved best score, wallet coins, unlocked/selected vehicle, infinite records, & per-stage records safely
     try {
       const saved = window.localStorage.getItem('timberline_plow_best');
       if (saved) this.bestScore = Number(saved) || 0;
+      const savedBank = window.localStorage.getItem(BANK_COINS_STORAGE_KEY);
+      if (savedBank) this.bankedCoins = Math.max(0, Number(savedBank) || 0);
+      const savedUnlocks = window.localStorage.getItem(UNLOCKED_VEHICLES_STORAGE_KEY);
+      if (savedUnlocks) {
+        const parsedUnlocks = JSON.parse(savedUnlocks) as VehicleId[];
+        if (Array.isArray(parsedUnlocks)) {
+          parsedUnlocks.forEach((v) => {
+            if (v === 'truck' || v === 'ufo' || v === 'snowmobile' || v === 'crawler') {
+              this.unlockedVehicles.add(v);
+            }
+          });
+        }
+      }
       const savedVehicle = window.localStorage.getItem(VEHICLE_STORAGE_KEY);
-      if (savedVehicle === 'ufo' || savedVehicle === 'truck') {
+      if (
+        (savedVehicle === 'ufo' ||
+          savedVehicle === 'truck' ||
+          savedVehicle === 'snowmobile' ||
+          savedVehicle === 'crawler') &&
+        this.unlockedVehicles.has(savedVehicle)
+      ) {
         this.selectedVehicle = savedVehicle;
       }
       const savedInf = window.localStorage.getItem(INFINITE_RECORDS_STORAGE_KEY);
@@ -376,7 +413,13 @@ export class SnowWorld {
       // ignore storage errors
     }
 
-    if (initialVehicle === 'ufo' || initialVehicle === 'truck') {
+    if (
+      initialVehicle === 'ufo' ||
+      initialVehicle === 'truck' ||
+      initialVehicle === 'snowmobile' ||
+      initialVehicle === 'crawler'
+    ) {
+      this.unlockedVehicles.add(initialVehicle);
       this.selectedVehicle = initialVehicle;
     }
 
@@ -389,7 +432,7 @@ export class SnowWorld {
     this.renderer.toneMappingExposure = 1.12;
     this.renderer.setPixelRatio(
       this.isSoftwareGl
-        ? 1
+        ? 0.75
         : this.isMobilePerfTier
         ? Math.min(window.devicePixelRatio || 1, 1.25)
         : Math.min(window.devicePixelRatio || 1, 2),
@@ -492,11 +535,8 @@ export class SnowWorld {
     this.rescueBeacon.visible = false;
     this.scene.add(this.rescueBeacon);
 
-    // Hero Plow Vehicle (Truck or UFO)
-    this.truckRig =
-      this.selectedVehicle === 'ufo'
-        ? createUfoPlow(this.textures)
-        : createPlowTruck(this.textures);
+    // Hero Plow Vehicle (Truck, UFO, Snowmobile, or Crawler)
+    this.truckRig = this.createVehicleRig(this.selectedVehicle);
     this.scene.add(this.truckRig.root);
 
     // Pooled Burst Particles (InstancedMesh)
@@ -690,10 +730,13 @@ export class SnowWorld {
     }
     this.pickupMeshes.clear();
     this.obstacleMeshes.clear();
+    this.iceMeshes.clear();
     this.nightEmissiveMats = [];
     this.nightHaloMats = [];
     this.fallingProps = [];
+    this.clearBeamRings();
     this.outcome = 'none';
+    this.applyBiomeSurfacePalette(stage.biome);
 
     // 1. Stone Curb Shoulder & Road Surface Tiles (InstancedMesh)
     const roadCount = stage.roadTiles.size;
@@ -769,7 +812,11 @@ export class SnowWorld {
       this.snowInstanced.setMatrixAt(i, _dummy.matrix);
 
       if (cell.hidden) {
-        _color.setHex(0xb3ecff);
+        _color.setHex(stage.biome === 'lunar' ? 0x67e8f9 : 0xb3ecff);
+      } else if (stage.biome === 'lunar') {
+        if (cell.initialDepth === 3) _color.setHex(0xa5b4fc);
+        else if (cell.initialDepth === 2) _color.setHex(0xc7d2fe);
+        else _color.setHex(0xe0e7ff);
       } else if (cell.initialDepth === 3) {
         _color.setHex(0xbcd8f5);
       } else if (cell.initialDepth === 2) {
@@ -787,12 +834,20 @@ export class SnowWorld {
 
     // 3. Village Obstacles & Scenic Landmarks
     for (const obs of stage.obstacles) {
-      const mesh = this.buildObstacleMesh(obs);
+      const mesh = this.buildObstacleMesh(obs, stage.biome);
       this.worldGroup.add(mesh);
       this.obstacleMeshes.set(obs.id, mesh);
     }
 
-    // 4. Golden Cocoa & Starflake Pickups
+    // 4. Black Ice Slicks
+    for (const ice of stage.icePatches) {
+      const mesh = createBlackIceMesh(ice.radius);
+      mesh.position.set(ice.x, 0, ice.z);
+      this.worldGroup.add(mesh);
+      this.iceMeshes.set(ice.id, mesh);
+    }
+
+    // 5. Golden Cocoa & Starflake Pickups
     for (const p of stage.pickups) {
       const mesh = createPickupMesh(p.kind);
       mesh.position.set(p.x, 0.06, p.z);
@@ -810,6 +865,8 @@ export class SnowWorld {
     this.vehicleHealth = 100;
     this.stuckPercent = 0;
     this.isBoggedDown = false;
+    this.onBlackIce = false;
+    this.lastOnBlackIce = false;
     this.rescuesCompleted = 0;
     this.distanceMeters = 0;
     this.totalBlocksCleared = 0;
@@ -827,6 +884,7 @@ export class SnowWorld {
     this.lastPlowCount = 0;
     this.boostCharge = 1.0;
     this.isBoosting = false;
+    this.ufoBeamCharge = 1.0;
     this.stageCoinsEarned = 0;
     this.cabinHitCooldown = 0;
     this.carHitCooldown = 0;
@@ -837,20 +895,23 @@ export class SnowWorld {
     this.applyDaylightCycle(0);
   }
 
-  private buildObstacleMesh(obs: StageDef['obstacles'][number]): THREE.Group {
+  private buildObstacleMesh(
+    obs: StageDef['obstacles'][number],
+    biome: StageDef['biome'] = 'alpine',
+  ): THREE.Group {
     let mesh: THREE.Group;
     if (obs.kind === 'cabin') {
       mesh = createCabin(obs.variant, this.textures);
     } else if (obs.kind === 'car') {
       mesh = createStrandedCar(obs.variant, this.textures);
     } else if (obs.kind === 'pine') {
-      mesh = createPineTree(obs.variant, this.textures);
+      mesh = createPineTree(obs.variant, this.textures, biome === 'christmas');
     } else if (obs.kind === 'lamp') {
       mesh = createStreetLamp();
     } else if (obs.kind === 'snowman') {
       mesh = createSnowman();
     } else {
-      mesh = createBoulder();
+      mesh = createBoulder(biome === 'lunar');
     }
     mesh.position.set(obs.x, 0, obs.z);
     mesh.rotation.y = obs.rotation;
@@ -868,6 +929,55 @@ export class SnowWorld {
       }
     });
     return mesh;
+  }
+
+  private createVehicleRig(id: VehicleId): PlowTruckRig {
+    if (id === 'ufo') return createUfoPlow(this.textures);
+    if (id === 'snowmobile') return createSnowmobilePlow(this.textures);
+    if (id === 'crawler') return createCrawlerPlow(this.textures);
+    return createPlowTruck(this.textures);
+  }
+
+  private applyBiomeSurfacePalette(biome: StageDef['biome']): void {
+    const gMat = this.groundPlane.material as THREE.MeshStandardMaterial;
+    if (biome === 'lunar') {
+      gMat.color.setHex(0x474362);
+    } else if (biome === 'highway') {
+      gMat.color.setHex(0xe8eff8);
+    } else {
+      gMat.color.setHex(0xffffff);
+    }
+
+    const hillHex = biome === 'lunar' ? 0x5c547d : biome === 'highway' ? 0xd2e0f0 : 0xdce7f5;
+    this.horizonGroup.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const mat = (child as THREE.Mesh).material;
+        if (mat instanceof THREE.MeshStandardMaterial) {
+          mat.color.setHex(hillHex);
+        }
+      }
+    });
+  }
+
+  private clearBeamRings(): void {
+    for (const r of this.beamRings) {
+      this.scene.remove(r.mesh);
+      r.mesh.geometry.dispose();
+      (r.mesh.material as THREE.Material).dispose();
+    }
+    this.beamRings = [];
+  }
+
+  private addEarnedCoins(amount: number): void {
+    if (amount <= 0) return;
+    this.coins += amount;
+    this.stageCoinsEarned += amount;
+    this.bankedCoins += amount;
+    try {
+      window.localStorage.setItem(BANK_COINS_STORAGE_KEY, String(this.bankedCoins));
+    } catch {
+      // ignore
+    }
   }
 
   private disposeGroupResources(group: THREE.Object3D): void {
@@ -889,6 +999,7 @@ export class SnowWorld {
       id: 200,
       name: 'Ruta de Rescate Infinita',
       subtitle: 'Despeja autos varados y cabañas aisladas antes de que acabe el tiempo',
+      biome: 'alpine',
       difficulty: 'dificil',
       difficultyLabel: 'Rescate Infinito',
       targetPercent: 100,
@@ -902,6 +1013,7 @@ export class SnowWorld {
       roadTiles: new Set<string>(),
       snowCells: [],
       obstacles: [],
+      icePatches: [],
       pickups: [],
     };
   }
@@ -929,9 +1041,12 @@ export class SnowWorld {
 
     this.pickupMeshes.clear();
     this.obstacleMeshes.clear();
+    this.iceMeshes.clear();
     this.nightEmissiveMats = [];
     this.nightHaloMats = [];
     this.fallingProps = [];
+    this.clearBeamRings();
+    this.applyBiomeSurfacePalette('alpine');
     this.rescueChunks.clear();
     this.rescueMissions = [];
     this.rescueRoadTiles = [];
@@ -941,6 +1056,9 @@ export class SnowWorld {
     this.vehicleHealth = 100;
     this.stuckPercent = 0;
     this.isBoggedDown = false;
+    this.onBlackIce = false;
+    this.lastOnBlackIce = false;
+    this.ufoBeamCharge = 1.0;
     this.rescuesCompleted = 0;
     this.distanceMeters = 0;
     this.totalBlocksCleared = 0;
@@ -1038,6 +1156,14 @@ export class SnowWorld {
             this.pickupMeshes.delete(p.id);
           }
         }
+        for (const ice of chunk.icePatches) {
+          const mesh = this.iceMeshes.get(ice.id);
+          if (mesh) {
+            this.worldGroup.remove(mesh);
+            this.disposeGroupResources(mesh);
+            this.iceMeshes.delete(ice.id);
+          }
+        }
         this.rescueChunks.delete(cIdx);
         changed = true;
       }
@@ -1050,9 +1176,15 @@ export class SnowWorld {
       this.rescueChunks.set(c, chunk);
 
       for (const obs of chunk.obstacles) {
-        const mesh = this.buildObstacleMesh(obs);
+        const mesh = this.buildObstacleMesh(obs, 'alpine');
         this.worldGroup.add(mesh);
         this.obstacleMeshes.set(obs.id, mesh);
+      }
+      for (const ice of chunk.icePatches) {
+        const mesh = createBlackIceMesh(ice.radius);
+        mesh.position.set(ice.x, 0, ice.z);
+        this.worldGroup.add(mesh);
+        this.iceMeshes.set(ice.id, mesh);
       }
       for (const p of chunk.pickups) {
         const mesh = createPickupMesh(p.kind);
@@ -1080,6 +1212,7 @@ export class SnowWorld {
     const nextRoadTiles: Array<{ x: number; z: number; chunkIndex: number }> = [];
     const nextSnowCells = [];
     const nextObstacles = [];
+    const nextIcePatches: IcePatchDef[] = [];
     const nextPickups = [];
 
     for (const chunk of sortedChunks) {
@@ -1093,6 +1226,9 @@ export class SnowWorld {
       for (const obs of chunk.obstacles) {
         nextObstacles.push(obs);
       }
+      for (const ice of chunk.icePatches) {
+        nextIcePatches.push(ice);
+      }
       for (const p of chunk.pickups) {
         nextPickups.push(p);
       }
@@ -1101,6 +1237,7 @@ export class SnowWorld {
     this.rescueRoadTiles = nextRoadTiles;
     this.stage.snowCells = nextSnowCells;
     this.stage.obstacles = nextObstacles;
+    this.stage.icePatches = nextIcePatches;
     this.stage.pickups = nextPickups;
     this.syncRescueInstances();
   }
@@ -1227,19 +1364,20 @@ export class SnowWorld {
       this.initRescueRoadScene();
       this.lastEventBanner = '¡Ruta de Rescate! Despeja autos varados y cabañas';
     } else {
-      this.stageIndex = ((stageIndex % 3) + 3) % 3;
+      this.stageIndex = ((stageIndex % STAGE_METADATA.length) + STAGE_METADATA.length) % STAGE_METADATA.length;
       this.stage = buildStage(this.stageIndex);
       this.loadStageScene(this.stage);
       this.lastEventBanner = `${this.stage.name} (${this.stage.difficultyLabel})`;
     }
 
-    this.combo = createInitialCombo(computeStats(this.upgrades).comboDuration);
+    this.combo = createInitialCombo(computeStats(this.upgrades, this.selectedVehicle).comboDuration);
     this.bannerTimer = 2.6;
     this.phase = 'playing';
     document.body.dataset.state = 'playing';
     this.clearHeldInputs();
     this.positionCameraImmediate();
     this.renderer.domElement.focus();
+    this.renderer.render(this.scene, this.camera);
     this.emitHud();
   }
 
@@ -1260,32 +1398,34 @@ export class SnowWorld {
     this.lastLightPhase = 'morning';
     this.lastWeatherKind = 'clear';
     this.loadStageScene(this.stage);
-    this.combo = createInitialCombo(computeStats(this.upgrades).comboDuration);
+    this.combo = createInitialCombo(computeStats(this.upgrades, this.selectedVehicle).comboDuration);
     this.lastEventBanner = null;
     this.bannerTimer = 0;
     this.phase = 'playing';
     document.body.dataset.state = 'playing';
     this.clearHeldInputs();
     this.positionCameraImmediate();
+    this.renderer.render(this.scene, this.camera);
     this.emitHud();
   }
 
   public nextStage(): void {
     this.audio.unlock();
     this.gameMode = 'campaign';
-    this.stageIndex = (this.stageIndex + 1) % 3;
+    this.stageIndex = (this.stageIndex + 1) % STAGE_METADATA.length;
     this.stage = buildStage(this.stageIndex);
     this.elapsedSeconds = 0;
     this.lastLightPhase = 'morning';
     this.lastWeatherKind = 'clear';
     this.loadStageScene(this.stage);
-    this.combo = createInitialCombo(computeStats(this.upgrades).comboDuration);
+    this.combo = createInitialCombo(computeStats(this.upgrades, this.selectedVehicle).comboDuration);
     this.lastEventBanner = `${this.stage.name}!`;
     this.bannerTimer = 2.4;
     this.phase = 'playing';
     document.body.dataset.state = 'playing';
     this.clearHeldInputs();
     this.positionCameraImmediate();
+    this.renderer.render(this.scene, this.camera);
     this.emitHud();
   }
 
@@ -1302,6 +1442,7 @@ export class SnowWorld {
     this.applyDaylightCycle(0);
     this.audio.silenceLoops();
     this.clearHeldInputs();
+    this.renderer.render(this.scene, this.camera);
     this.emitHud();
   }
 
@@ -1337,7 +1478,38 @@ export class SnowWorld {
     return this.selectedVehicle;
   }
 
+  public unlockVehicle(id: VehicleId): boolean {
+    this.audio.unlock();
+    if (this.unlockedVehicles.has(id)) {
+      this.setVehicle(id);
+      return true;
+    }
+    const def = getVehicleDef(id);
+    if (this.bankedCoins < def.unlockCost) return false;
+    this.bankedCoins -= def.unlockCost;
+    this.unlockedVehicles.add(id);
+    try {
+      window.localStorage.setItem(BANK_COINS_STORAGE_KEY, String(this.bankedCoins));
+      window.localStorage.setItem(
+        UNLOCKED_VEHICLES_STORAGE_KEY,
+        JSON.stringify(Array.from(this.unlockedVehicles)),
+      );
+    } catch {
+      // ignore
+    }
+    this.audio.playUpgrade();
+    this.setVehicle(id);
+    this.lastEventBanner = `¡${def.name} desbloqueado!`;
+    this.bannerTimer = 2.4;
+    this.emitHud();
+    return true;
+  }
+
   public setVehicle(id: VehicleId): void {
+    if (!this.unlockedVehicles.has(id)) {
+      this.emitHud();
+      return;
+    }
     try {
       window.localStorage.setItem(VEHICLE_STORAGE_KEY, id);
     } catch {
@@ -1363,14 +1535,104 @@ export class SnowWorld {
       }
     });
 
-    this.truckRig =
-      id === 'ufo' ? createUfoPlow(this.textures) : createPlowTruck(this.textures);
+    this.truckRig = this.createVehicleRig(id);
     this.truckRig.root.position.set(this.truckX, 0, this.truckZ);
     this.truckRig.root.rotation.y = this.truckYaw;
     this.truckRig.applyUpgrades(this.upgrades);
     this.scene.add(this.truckRig.root);
     this.applyDaylightCycle(this.elapsedSeconds);
+    this.renderer.render(this.scene, this.camera);
     this.emitHud();
+  }
+
+  public triggerUfoBeam(): boolean {
+    if (
+      this.phase !== 'playing' ||
+      this.selectedVehicle !== 'ufo' ||
+      this.ufoBeamCharge < 0.99
+    ) {
+      return false;
+    }
+    this.audio.unlock();
+    this.ufoBeamCharge = 0;
+    const stats = computeStats(this.upgrades, 'ufo');
+    const beamRadius = 4.0 + this.upgrades.heater * 0.25;
+    const res = applyUfoBeamPulse(
+      this.stage.snowCells,
+      this.stage.pickups,
+      this.truckX,
+      this.truckZ,
+      beamRadius,
+      stats,
+      this.combo.multiplier,
+    );
+
+    this.audio.playUfoPulse();
+    this.trauma = Math.min(1, this.trauma + 0.34);
+
+    // Expanding glowing cyan ring on ground
+    const ringMesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.45, 0.85, 36).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    ringMesh.position.set(this.truckX, 0.22, this.truckZ);
+    this.scene.add(ringMesh);
+    this.beamRings.push({ mesh: ringMesh, life: 0, maxLife: 0.48 });
+    this.spawnBurst(this.truckX, 0.8, this.truckZ, 26, 1);
+
+    for (const pk of res.collectedPickups) {
+      const m = this.pickupMeshes.get(pk.id);
+      if (m) m.visible = false;
+    }
+
+    if (res.clearedCells.length > 0 || res.collectedPickups.length > 0) {
+      this.totalBlocksCleared += res.clearedCells.length;
+      this.addEarnedCoins(res.coinsEarned);
+      this.score += res.scoreEarned;
+      this.boostCharge = Math.min(1, this.boostCharge + res.boostBonus);
+      if (this.gameMode === 'campaign' && this.score > this.bestScore) {
+        this.bestScore = this.score;
+        try {
+          window.localStorage.setItem('timberline_plow_best', String(this.bestScore));
+        } catch {
+          // ignore
+        }
+      } else if (this.gameMode !== 'campaign') {
+        this.saveInfiniteRecords();
+      }
+      if (res.clearedCells.length > 0) {
+        const comboStep = stepCombo(this.combo, 0, res.clearedCells.length, stats.comboDuration);
+        this.combo = comboStep.combo;
+      }
+      this.lastEventBanner = `¡Rayo Abductor! ${res.clearedCells.length} bloques · +${res.coinsEarned} monedas`;
+      this.bannerTimer = 2.2;
+    } else {
+      this.lastEventBanner = '¡Pulso Abductor disparado!';
+      this.bannerTimer = 1.4;
+    }
+
+    if (this.gameMode === 'campaign') {
+      const progress = getStageProgress(this.stage.snowCells);
+      if (progress.clearedPercent >= this.stage.targetPercent) {
+        this.phase = 'gameover';
+        this.outcome = 'victory';
+        this.defeatReason = 'none';
+        this.saveStageRecord(true);
+        document.body.dataset.state = 'gameover';
+        this.audio.silenceLoops();
+        this.audio.playVictory();
+        this.clearHeldInputs();
+      }
+    }
+
+    this.emitHud();
+    return true;
   }
 
   public cycleCameraPreset(): void {
@@ -1470,7 +1732,7 @@ export class SnowWorld {
     }
   }
 
-  private handleResize(): void {
+  private handleResize(resizeRenderer = true): void {
     if (this.disposed) return;
     const width = Math.max(1, this.container.clientWidth || window.innerWidth);
     const height = Math.max(1, this.container.clientHeight || window.innerHeight);
@@ -1484,7 +1746,10 @@ export class SnowWorld {
     this.camera.top = effectiveFrustum / 2;
     this.camera.bottom = -effectiveFrustum / 2;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(width, height);
+    if (resizeRenderer) {
+      this.renderer.setSize(width, height);
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   private scheduleNextTick(): void {
@@ -1498,23 +1763,12 @@ export class SnowWorld {
   }
 
   private afterDraw(cb: () => void): void {
-    const gl = this.renderer.getContext() as WebGL2RenderingContext;
-    const sync = gl.fenceSync ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
-    gl.flush();
-    const poll = () => {
-      if (this.disposed) return;
-      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
-      if (sync && state === gl.UNSIGNALED) {
-        this.isTimeoutFrame = true;
-        this.frameId = window.setTimeout(poll, 5);
-      } else {
-        if (sync) gl.deleteSync(sync);
-        this.isTimeoutFrame = true;
-        this.frameId = window.setTimeout(cb, 80);
-      }
-    };
     this.isTimeoutFrame = true;
-    this.frameId = window.setTimeout(poll, 5);
+    this.frameId = window.setTimeout(() => {
+      if (this.disposed) return;
+      this.isTimeoutFrame = false;
+      this.frameId = window.requestAnimationFrame(() => cb());
+    }, 180);
   }
 
   private tick(): void {
@@ -1526,6 +1780,7 @@ export class SnowWorld {
 
     this.updateAmbientSnow(dt, now * 0.001);
     this.updateParticles(dt);
+    this.updateBeamRings(dt);
 
     if (this.phase === 'title') {
       this.titleOrbitAngle += dt * 0.16;
@@ -1570,8 +1825,11 @@ export class SnowWorld {
     this.elapsedSeconds += dt;
     this.cabinHitCooldown = Math.max(0, this.cabinHitCooldown - dt);
     this.carHitCooldown = Math.max(0, this.carHitCooldown - dt);
+    if (this.selectedVehicle === 'ufo') {
+      this.ufoBeamCharge = Math.min(1, this.ufoBeamCharge + dt * 0.1);
+    }
     this.applyDaylightCycle(this.elapsedSeconds);
-    const stats = computeStats(this.upgrades);
+    const stats = computeStats(this.upgrades, this.selectedVehicle);
 
     // Steering & Throttle Inputs
     const fwdPressed =
@@ -1609,13 +1867,27 @@ export class SnowWorld {
       this.boostCharge = Math.min(1, this.boostCharge + dt * 0.22);
     }
 
-    // Vehicle Physics: Realistic Ackermann steering for Truck, 360° pivot hover for UFO
+    // Black Ice detection & effective tire grip (Crawler is immune!)
+    this.onBlackIce = isOnBlackIce(this.truckX, this.truckZ, this.stage.icePatches);
+    const vehicleDef = getVehicleDef(this.selectedVehicle);
+    if (this.onBlackIce && !this.lastOnBlackIce && !vehicleDef.iceImmune && this.bannerTimer <= 0.5) {
+      this.lastEventBanner = '¡Hielo Negro! Cuidado al girar';
+      this.bannerTimer = 2.0;
+    }
+    this.lastOnBlackIce = this.onBlackIce;
+    const effectiveGrip = computeEffectiveGrip(
+      this.currentWeather.gripMultiplier,
+      this.onBlackIce,
+      this.selectedVehicle,
+    );
+
+    // Vehicle Physics: Realistic Ackermann steering or 360° pivot hover for UFO
     const physInput = {
       throttle,
       steerInput,
       isBoosting: this.isBoosting,
       isPlowingSnow: this.lastPlowCount > 0,
-      weatherGripMultiplier: this.currentWeather.gripMultiplier,
+      weatherGripMultiplier: effectiveGrip,
       weatherAccelMultiplier: this.currentWeather.accelMultiplier,
       dt,
       stats,
@@ -1912,8 +2184,7 @@ export class SnowWorld {
     this.lastPlowCount = cellsClearedNow + sweep.damagedCells.length;
 
     if (cellsClearedNow > 0 || sweep.damagedCells.length > 0) {
-      this.coins += sweep.coinsEarned;
-      this.stageCoinsEarned += sweep.coinsEarned;
+      this.addEarnedCoins(sweep.coinsEarned);
       this.score += sweep.scoreEarned;
       if (this.gameMode === 'campaign' && this.score > this.bestScore) {
         this.bestScore = this.score;
@@ -1967,8 +2238,7 @@ export class SnowWorld {
         const mesh = this.pickupMeshes.get(p.id);
         if (mesh) mesh.visible = false;
         const bonusCoins = Math.round(15 * stats.coinMultiplier);
-        this.coins += bonusCoins;
-        this.stageCoinsEarned += bonusCoins;
+        this.addEarnedCoins(bonusCoins);
         this.score += 150 * this.combo.multiplier;
         this.combo.timer = stats.comboDuration;
         this.boostCharge = 1.0;
@@ -2150,10 +2420,9 @@ export class SnowWorld {
         m.completed = true;
         m.active = false;
         this.rescuesCompleted += 1;
-        const stats = computeStats(this.upgrades);
+        const stats = computeStats(this.upgrades, this.selectedVehicle);
         const rewardCoins = Math.round(30 * stats.coinMultiplier);
-        this.coins += rewardCoins;
-        this.stageCoinsEarned += rewardCoins;
+        this.addEarnedCoins(rewardCoins);
         this.score += 450 * this.combo.multiplier;
         this.vehicleHealth = Math.min(100, this.vehicleHealth + 20);
         this.stuckPercent = Math.max(0, this.stuckPercent - 40);
@@ -2287,10 +2556,11 @@ export class SnowWorld {
   }
 
   private updateFallingProps(dt: number): void {
+    const gravityScale = this.stage.gravityScale ?? 1.0;
     for (let i = this.fallingProps.length - 1; i >= 0; i--) {
       const fp = this.fallingProps[i];
       fp.life += dt;
-      fp.vy -= 14 * dt;
+      fp.vy -= 14 * gravityScale * dt;
       fp.mesh.position.x += fp.vx * dt;
       fp.mesh.position.y = Math.max(-0.5, fp.mesh.position.y + fp.vy * dt);
       fp.mesh.position.z += fp.vz * dt;
@@ -2328,7 +2598,24 @@ export class SnowWorld {
     });
   }
 
+  private updateBeamRings(dt: number): void {
+    for (let i = this.beamRings.length - 1; i >= 0; i--) {
+      const r = this.beamRings[i];
+      r.life += dt;
+      const t = Math.min(1, r.life / r.maxLife);
+      r.mesh.scale.setScalar(1 + t * 5.8);
+      (r.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.85;
+      if (r.life >= r.maxLife) {
+        this.scene.remove(r.mesh);
+        r.mesh.geometry.dispose();
+        (r.mesh.material as THREE.Material).dispose();
+        this.beamRings.splice(i, 1);
+      }
+    }
+  }
+
   private updateParticles(dt: number): void {
+    const gravityScale = this.stage.gravityScale ?? 1.0;
     let anyActive = false;
     for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
       const p = this.particles[i];
@@ -2344,7 +2631,7 @@ export class SnowWorld {
         continue;
       }
 
-      p.vy -= 11.5 * dt;
+      p.vy -= 11.5 * gravityScale * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
@@ -2421,7 +2708,7 @@ export class SnowWorld {
 
     if (Math.abs(this.frustumSize - this.targetFrustumSize) > 0.02) {
       this.frustumSize = THREE.MathUtils.damp(this.frustumSize, this.targetFrustumSize, 10, dt);
-      this.handleResize();
+      this.handleResize(false);
     }
 
     const orbitRadius = 33;
@@ -2523,9 +2810,10 @@ export class SnowWorld {
   }
 
   private applyDaylightCycle(elapsedSeconds: number): void {
+    const timeOffset = this.stage.initialTimeOffset ?? 0;
     const effectiveLightTime =
       this.gameMode === 'campaign'
-        ? elapsedSeconds
+        ? elapsedSeconds + timeOffset
         : computeInfiniteDaylightElapsed(elapsedSeconds, this.stage.daylightDuration);
     const cycle = computeDaylightCycle(effectiveLightTime, this.stage.daylightDuration);
     const weatherSeed =
@@ -2625,6 +2913,27 @@ export class SnowWorld {
         : this.gameMode === 'rescue'
         ? Math.max(this.infiniteRecords.bestRescueScore, Math.round(this.score))
         : this.bestScore;
+    const effectiveGrip = computeEffectiveGrip(
+      this.currentWeather.gripMultiplier,
+      this.onBlackIce,
+      this.selectedVehicle,
+    );
+    const activeRescueHud = this.getActiveRescueHud();
+    const focusedRescue = this.gameMode === 'rescue' ? this.getFocusedRescueMission() : null;
+    const radarCenterX = this.gameMode === 'rescue' ? this.truckX : 0;
+    const radarCenterZ = this.gameMode === 'rescue' ? this.truckZ : 0;
+    const radarRange = this.gameMode === 'rescue' ? 22 : HALF_WORLD;
+    const radar = buildRadarSnapshot(
+      this.stage.snowCells,
+      this.stage.icePatches,
+      focusedRescue ? { x: focusedRescue.x, z: focusedRescue.z } : null,
+      this.truckX,
+      this.truckZ,
+      this.truckYaw,
+      radarCenterX,
+      radarCenterZ,
+      radarRange,
+    );
 
     return {
       phase: this.phase,
@@ -2634,9 +2943,11 @@ export class SnowWorld {
       stageIndex: this.stageIndex,
       stageName: this.stage.name,
       stageSubtitle: this.stage.subtitle,
+      biome: this.stage.biome,
       difficultyLabel: this.stage.difficultyLabel,
       vehicleId: this.selectedVehicle,
       vehicleName: getVehicleDef(this.selectedVehicle).name,
+      unlockedVehicles: Array.from(this.unlockedVehicles),
       clearedCount: progress.clearedCount,
       totalCount: progress.totalCount,
       clearedPercent: progress.clearedPercent,
@@ -2650,12 +2961,14 @@ export class SnowWorld {
       vehicleHealth: Math.round(this.vehicleHealth),
       stuckPercent: Math.round(this.stuckPercent),
       isBoggedDown: this.isBoggedDown,
+      onBlackIce: this.onBlackIce,
       rescuesCompleted: this.rescuesCompleted,
       distanceMeters: this.distanceMeters,
       totalBlocksCleared: this.totalBlocksCleared,
-      activeRescue: this.getActiveRescueHud(),
+      activeRescue: activeRescueHud,
       stars,
       coins: this.coins,
+      bankedCoins: this.bankedCoins,
       stageCoinsEarned: this.stageCoinsEarned,
       score: this.score,
       bestScore: modeBestScore,
@@ -2666,19 +2979,21 @@ export class SnowWorld {
       bestCombo: this.combo.bestMultiplier,
       boostCharge: this.boostCharge,
       isBoosting: this.isBoosting,
+      ufoBeamCharge: this.ufoBeamCharge,
       elapsedSeconds: this.elapsedSeconds,
       lightPhase: this.currentLightCycle.phaseId,
       lightPhaseLabel: this.currentLightCycle.phaseLabel,
       weatherKind: this.currentWeather.kind,
       weatherLabel: this.currentWeather.label,
       weatherIntensity: this.currentWeather.intensity,
-      gripPercent: Math.round(this.currentWeather.gripMultiplier * 100),
+      gripPercent: Math.round(effectiveGrip * 100),
       visibilityPercent: combinedVisibility,
       darknessProgress: this.currentLightCycle.progress,
       upgrades: { ...this.upgrades },
       muted: this.audio.isMuted(),
       cameraPreset: this.cameraPreset,
       lastEventBanner: this.lastEventBanner,
+      radar,
     };
   }
 

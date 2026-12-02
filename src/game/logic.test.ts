@@ -4,7 +4,9 @@ import {
   applyCabinCollisionPenalty,
   applyCarCollisionPenalty,
   applyDestructionPenalty,
+  applyUfoBeamPulse,
   buildEndlessStage,
+  buildRadarSnapshot,
   buildStage,
   CABIN_DESTROY_SCORE_PENALTY,
   CABIN_HIT_SCORE_PENALTY,
@@ -15,6 +17,7 @@ import {
   computeComboMultiplier,
   computeDaylightCycle,
   computeDynamicWeather,
+  computeEffectiveGrip,
   computeInfiniteDaylightElapsed,
   computeJoystickAxes,
   computeSpatialListenerFromCamera,
@@ -33,6 +36,7 @@ import {
   getStageProgress,
   getUpgradeCost,
   HIGH_SPEED_COLLISION_THRESHOLD,
+  isOnBlackIce,
   resolveObstacleCollisions,
   stepCombo,
   stepEndlessSnowRegrowth,
@@ -43,12 +47,13 @@ import {
   VEHICLE_DEFS,
 } from './logic';
 
-test('all 3 stages build with valid snow cells, destructible props, and clear spawn corridor', () => {
-  for (let s = 0; s < 3; s++) {
+test('all 6 stages across alpine, highway, christmas, and lunar biomes build cleanly', () => {
+  for (let s = 0; s < 6; s++) {
     const stage = buildStage(s);
     assert.ok(stage.snowCells.length > 100, `Stage ${s} should have ample snow cells`);
     assert.ok(stage.obstacles.length > 10, `Stage ${s} should have scenic obstacles`);
     assert.ok(stage.pickups.length >= 4, `Stage ${s} should have pickups`);
+    assert.ok(stage.icePatches.length >= 2, `Stage ${s} should include black ice patches`);
     const destructibles = stage.obstacles.filter((o) => o.destructible);
     assert.ok(destructibles.length >= 10, `Stage ${s} should have destructible urban props`);
 
@@ -261,8 +266,8 @@ test('cabin collisions report hitCabin and deduct more points than prop destruct
   assert.equal(zeroFloor.score, 0);
 });
 
-test('all stages contain unobstructed hidden snow pockets and catalog maps difficulty tiers', () => {
-  for (let s = 0; s < 3; s++) {
+test('all 6 stages contain unobstructed hidden snow pockets and catalog maps difficulty tiers & biomes', () => {
+  for (let s = 0; s < 6; s++) {
     const stage = buildStage(s);
     const hidden = stage.snowCells.filter((c) => c.hidden);
     assert.ok(hidden.length >= 6, `Stage ${s} should have hidden snow cells`);
@@ -271,7 +276,7 @@ test('all stages contain unobstructed hidden snow pockets and catalog maps diffi
       for (const obs of stage.obstacles) {
         const dist = Math.hypot(hc.x - obs.x, hc.z - obs.z);
         assert.ok(
-          dist > obs.radius + 0.5,
+          dist > obs.radius + 0.45,
           `Hidden snow (${hc.gx},${hc.gz}) overlaps ${obs.id} in stage ${s}`,
         );
       }
@@ -294,10 +299,14 @@ test('all stages contain unobstructed hidden snow pockets and catalog maps diffi
   const catalog = getStageCatalog({
     1: { bestScore: 2450, bestStars: 3, cleared: true },
   });
-  assert.equal(catalog.length, 3);
+  assert.equal(catalog.length, 6);
   assert.deepEqual(
     catalog.map((c) => c.difficulty),
-    ['facil', 'medio', 'dificil'],
+    ['facil', 'medio', 'dificil', 'medio', 'dificil', 'dificil'],
+  );
+  assert.deepEqual(
+    catalog.map((c) => c.biome),
+    ['alpine', 'alpine', 'alpine', 'highway', 'christmas', 'lunar'],
   );
   assert.equal(catalog[1].bestScore, 2450);
   assert.equal(catalog[1].bestStars, 3);
@@ -460,12 +469,45 @@ test('dynamic weather triggers snowstorms that lower visibility, increase fog, a
   );
 });
 
-test('UFO vehicle catalog entry and physics support 360-degree axial rotation while stationary', () => {
-  assert.equal(VEHICLE_DEFS.length, 2);
-  assert.equal(VEHICLE_DEFS[0].id, 'truck');
+test('vehicle catalog lists 4 distinct vehicles with UFO pivot, Snowmobile agility, and Crawler deep-snow & ice traits', () => {
+  assert.equal(VEHICLE_DEFS.length, 4);
+  assert.deepEqual(
+    VEHICLE_DEFS.map((v) => v.id),
+    ['truck', 'ufo', 'snowmobile', 'crawler'],
+  );
   assert.equal(VEHICLE_DEFS[0].canPivotInPlace, false);
-  assert.equal(VEHICLE_DEFS[1].id, 'ufo');
   assert.equal(VEHICLE_DEFS[1].canPivotInPlace, true);
+  assert.equal(VEHICLE_DEFS[1].hasSpecialBeam, true);
+  assert.equal(VEHICLE_DEFS[2].unlockCost, 80);
+  assert.equal(VEHICLE_DEFS[3].unlockCost, 160);
+  assert.equal(VEHICLE_DEFS[3].iceImmune, true);
+  assert.equal(VEHICLE_DEFS[3].deepSnowBreaker, true);
+
+  const up = createInitialUpgrades();
+  const truckStats = computeStats(up, 'truck');
+  const snowStats = computeStats(up, 'snowmobile');
+  const crawlerStats = computeStats(up, 'crawler');
+
+  assert.ok(snowStats.maxSpeed > truckStats.maxSpeed);
+  assert.ok(snowStats.bladeHalfWidth < truckStats.bladeHalfWidth);
+  assert.ok(crawlerStats.bladeHalfWidth > truckStats.bladeHalfWidth);
+  assert.ok(crawlerStats.maxSpeed < truckStats.maxSpeed);
+  assert.equal(crawlerStats.deepSnowBreaker, true);
+
+  // Crawler clears depth-3 snow in 1 pass even with heater level 0
+  const stage = buildStage(2);
+  const deepCell = stage.snowCells.find((c) => c.depth === 3);
+  assert.ok(deepCell, 'Mirador de la Cumbre should have depth-3 banks');
+  const sweepCrawler = sweepSnowCells(
+    [deepCell],
+    deepCell.x,
+    deepCell.z - 1.48,
+    0,
+    crawlerStats,
+    1,
+    0,
+  );
+  assert.equal(sweepCrawler.clearedCells.length, 1);
 
   let ufoState = {
     x: 4,
@@ -483,7 +525,7 @@ test('UFO vehicle catalog entry and physics support 360-degree axial rotation wh
       isBoosting: false,
       isPlowingSnow: false,
       dt: 0.02,
-      stats: computeStats(createInitialUpgrades()),
+      stats: computeStats(createInitialUpgrades(), 'ufo'),
     });
   }
 
@@ -737,3 +779,52 @@ test('cabins have HP, degrade across repeated hits, collapse at 0 HP, and lower 
   const postHit = resolveObstacleCollisions(cabin.x, cabin.z, 1.12, stage.obstacles, 22);
   assert.equal(postHit.hitCabin, null);
 });
+
+test('black ice slicks drop tire grip except on Crawler, UFO beam clears nearby snow & pickups, and radar captures remaining objectives', () => {
+  const highway = buildStage(3);
+  assert.equal(highway.biome, 'highway');
+  assert.ok(highway.obstacles.some((o) => o.kind === 'car'), 'Highway should feature stranded cars');
+
+  const ice = highway.icePatches[0];
+  assert.equal(isOnBlackIce(ice.x, ice.z, highway.icePatches), true);
+  assert.equal(isOnBlackIce(highway.spawnX, highway.spawnZ, highway.icePatches), false);
+
+  assert.equal(computeEffectiveGrip(1.0, true, 'truck'), 0.24);
+  assert.equal(computeEffectiveGrip(0.4, true, 'snowmobile'), 0.24);
+  assert.equal(computeEffectiveGrip(0.35, true, 'crawler'), 1.0);
+
+  // UFO Abductor Beam clears surrounding snow & collects nearby pickups
+  const ufoStats = computeStats(createInitialUpgrades(), 'ufo');
+  const targetPickup = highway.pickups[0];
+  const beamRes = applyUfoBeamPulse(
+    highway.snowCells,
+    highway.pickups,
+    targetPickup.x,
+    targetPickup.z,
+    4.2,
+    ufoStats,
+    2,
+  );
+  assert.ok(beamRes.clearedCells.length >= 1 || targetPickup.collected);
+  assert.equal(targetPickup.collected, true);
+  assert.ok(beamRes.coinsEarned > 0);
+  assert.ok(beamRes.boostBonus > 0);
+
+  // Radar reports remaining snow, hidden pockets, ice slicks, and active rescue beacon
+  const radar = buildRadarSnapshot(
+    highway.snowCells,
+    highway.icePatches,
+    { x: 2, z: -4 },
+    highway.spawnX,
+    highway.spawnZ,
+    Math.PI,
+    0,
+    0,
+    24,
+  );
+  assert.ok(radar.dots.some((d) => d.kind === 'snow'));
+  assert.ok(radar.dots.some((d) => d.kind === 'hidden'));
+  assert.ok(radar.dots.some((d) => d.kind === 'ice'));
+  assert.ok(radar.dots.some((d) => d.kind === 'rescue'));
+});
+

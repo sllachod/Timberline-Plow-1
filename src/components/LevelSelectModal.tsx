@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import type { DifficultyTier, StageSummaryItem } from '../game/types';
+import type { DifficultyTier, StageBiome, StageSummaryItem } from '../game/types';
 
 interface LevelSelectModalProps {
   open: boolean;
@@ -14,6 +14,13 @@ const DIFFICULTY_TEXT: Record<DifficultyTier, { label: string; color: string }> 
   facil: { label: 'Fácil', color: 'text-[#86efac]' },
   medio: { label: 'Medio', color: 'text-[#fde68a]' },
   dificil: { label: 'Difícil', color: 'text-[#fca5a5]' },
+};
+
+const BIOME_TEXT: Record<StageBiome, { label: string; color: string }> = {
+  alpine: { label: 'Alpino', color: 'text-[#bae6fd]' },
+  highway: { label: 'Autopista', color: 'text-[#93c5fd]' },
+  christmas: { label: 'Navidad', color: 'text-[#f87171]' },
+  lunar: { label: 'Lunar', color: 'text-[#c4b5fd]' },
 };
 
 function SmallStar({ filled }: { filled: boolean }) {
@@ -127,6 +134,7 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
           {filteredStages.map((stage) => {
             const isSelected = activeStage?.id === stage.id;
             const dInfo = DIFFICULTY_TEXT[stage.difficulty];
+            const bInfo = BIOME_TEXT[stage.biome] ?? BIOME_TEXT.alpine;
             return (
               <button
                 key={stage.id}
@@ -141,7 +149,7 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
               >
                 <div className="flex w-full items-center justify-between gap-2">
                   <span className={`text-[10px] font-extrabold uppercase tracking-wider ${dInfo.color}`}>
-                    {dInfo.label}
+                    {dInfo.label} · <span className={bInfo.color}>{bInfo.label}</span>
                   </span>
                   <div className="flex items-center gap-0.5" aria-label={`${stage.bestStars} estrellas`}>
                     {[1, 2, 3].map((n) => (
@@ -168,12 +176,15 @@ export const LevelSelectModal: React.FC<LevelSelectModalProps> = ({
           <div className="lodge-divider mt-3 border-t pt-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="flex items-baseline gap-2">
+                <div className="flex flex-wrap items-baseline gap-2">
                   <h3 className="font-display text-lg font-bold text-[#fffbeb]">
                     {activeStage.name}
                   </h3>
                   <span className={`text-[11px] font-bold ${tierInfo.color}`}>
                     · {tierInfo.label}
+                  </span>
+                  <span className={`text-[11px] font-bold ${(BIOME_TEXT[activeStage.biome] ?? BIOME_TEXT.alpine).color}`}>
+                    · Bioma {(BIOME_TEXT[activeStage.biome] ?? BIOME_TEXT.alpine).label}
                   </span>
                 </div>
                 <p className="mt-0.5 text-xs text-[#e7d8c1]">{activeStage.subtitle}</p>

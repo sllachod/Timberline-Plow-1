@@ -8,9 +8,12 @@ interface MobileControlsProps {
   isLandscape: boolean;
   isBoosting: boolean;
   boostCharge: number;
+  hasUfoBeam?: boolean;
+  ufoBeamCharge?: number;
   centerSlot?: React.ReactNode;
   onAnalogControl: (throttle: number, steerInput: number) => void;
   onBoostChange: (isDown: boolean) => void;
+  onUfoBeam?: () => void;
 }
 
 export const MobileControls: React.FC<MobileControlsProps> = ({
@@ -18,9 +21,12 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   isLandscape,
   isBoosting,
   boostCharge,
+  hasUfoBeam = false,
+  ufoBeamCharge = 1,
   centerSlot,
   onAnalogControl,
   onBoostChange,
+  onUfoBeam,
 }) => {
   // Keep latest callbacks in refs so HUD re-renders never reset active touches
   const onAnalogRef = useRef(onAnalogControl);
@@ -427,8 +433,32 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         </div>
       )}
 
-      {/* RIGHT CONTROL: Turbo (Joystick mode) OR Brake + Gas Pedals + Turbo (Wheel mode) */}
+      {/* RIGHT CONTROL: Optional UFO Beam + Turbo (Joystick mode) OR Brake + Gas Pedals + Turbo (Wheel mode) */}
       <div className="pointer-events-auto shrink-0 flex flex-col items-end gap-1.5">
+        {hasUfoBeam && onUfoBeam && (
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="mobile-ufo-beam-btn"
+            aria-label="Rayo Abductor OVNI"
+            disabled={ufoBeamCharge < 0.99}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onUfoBeam();
+            }}
+            className={`font-display flex touch-none select-none items-center gap-1.5 rounded-full border-2 px-3 py-1 text-[10px] font-bold tracking-wider shadow-md transition-transform ${
+              ufoBeamCharge >= 0.99
+                ? 'cursor-pointer border-[#bae6fd] bg-[#0284c7]/95 text-[#fffbeb] active:scale-95'
+                : 'cursor-not-allowed border-[#64748b]/50 bg-[#1e293b]/80 text-[#94a3b8]'
+            }`}
+          >
+            <span>RAYO</span>
+            <span className="tabular-nums text-[9px] text-[#e0f2fe]">
+              {Math.round(ufoBeamCharge * 100)}%
+            </span>
+          </button>
+        )}
         {mode === 'joystick' ? (
           <button
             type="button"

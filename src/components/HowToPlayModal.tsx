@@ -204,8 +204,8 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({
                   <span className="font-display font-bold text-[#fca5a5]">Espacio / Shift</span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-[#e7d8c1]">Bocina</span>
-                  <span className="font-display font-bold text-[#fffbeb]">E</span>
+                  <span className="font-semibold text-[#e7d8c1]">Bocina · Rayo OVNI</span>
+                  <span className="font-display font-bold text-[#7dd3fc]">E · F</span>
                 </div>
               </div>
 
@@ -215,8 +215,8 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({
                   <span className="font-display font-bold text-[#bae6fd]">Arrastrar · Q / C / V</span>
                 </div>
                 <div className="flex items-center justify-between gap-2 border-b border-[#fff5e0]/10 pb-1">
-                  <span className="font-semibold text-[#e7d8c1]">Panel y Mejoras</span>
-                  <span className="font-display font-bold text-[#fbbf24]">H · Teclas 1–4</span>
+                  <span className="font-semibold text-[#e7d8c1]">Mejoras · Radar</span>
+                  <span className="font-display font-bold text-[#fbbf24]">H / 1–4 · Tab</span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-[#e7d8c1]">Audio / Reiniciar / Pausa</span>
@@ -231,16 +231,16 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({
                   Timón + Pedales
                 </div>
                 <p className="mt-1 leading-relaxed text-[#e7d8c1]">
-                  Desliza el <strong className="text-[#fffbeb]">Timón</strong> a la izquierda o derecha para girar. Mantén <strong className="text-[#86efac]">GAS</strong> para avanzar, <strong className="text-[#fca5a5]">FRENO</strong> para frenar o dar reversa, y <strong className="text-[#fde047]">TURBO</strong> para acelerar al máximo.
+                  Desliza el <strong className="text-[#fffbeb]">Timón</strong> a la izquierda o derecha para girar. Mantén <strong className="text-[#86efac]">GAS</strong> para avanzar, <strong className="text-[#fca5a5]">FRENO</strong> para frenar o dar reversa, <strong className="text-[#fde047]">TURBO</strong> para acelerar y <strong className="text-[#7dd3fc]">RAYO</strong> con el OVNI.
                 </p>
               </div>
 
               <div className="rounded-lg border border-[#e8b86d]/35 bg-[#2e2017]/80 p-2.5">
                 <div className="font-display text-sm font-bold text-[#fca5a5]">
-                  Joystick + Cámara
+                  Joystick + Radar
                 </div>
                 <p className="mt-1 leading-relaxed text-[#e7d8c1]">
-                  Arrastra el <strong className="text-[#fffbeb]">Joystick</strong> izquierdo hacia cualquier lado para conducir con una sola mano y mantén <strong className="text-[#fde047]">TURBO</strong> a la derecha. Cambia entre ambos modos abajo y arrastra el mapa 3D para rotar la cámara.
+                  Arrastra el <strong className="text-[#fffbeb]">Joystick</strong> para conducir con una mano y pulsa <strong className="text-[#fde047]">TURBO</strong> a la derecha. Usa el icono de <strong className="text-[#7dd3fc]">Radar</strong> arriba para localizar nieve oculta y placas de hielo negro.
                 </p>
               </div>
             </div>
@@ -281,7 +281,7 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({
           </div>
 
           <p className="mt-2 text-[11px] leading-snug text-[#bae6fd]">
-            <strong className="text-[#fffbeb]">Objetos en ruta:</strong> El <em>Chocolate Caliente</em> y el <em>Copo Estelar</em> recargan el Turbo al 100%, suman monedas y reparan +15% de integridad en modos infinitos.
+            <strong className="text-[#fffbeb]">Rutas y Garaje:</strong> Al cruzar <strong className="text-[#93c5fd]">Hielo Negro</strong> el agarre cae en picada (el <em>Tractor Oruga</em> es inmune y rompe nieve profunda de 1 pasada). Junta monedas guardadas para desbloquear la <em>Motonieve Turbo</em> y el <em>Tractor Oruga</em>.
           </p>
         </div>
 

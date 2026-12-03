@@ -2529,7 +2529,7 @@ export function stepSteeringWheelAngle(
   pointerAngleRad: number | null;
 } {
   const dist = Math.hypot(dxFromCenter, dyFromCenter);
-  let nextDegrees = clampVal(currentDegrees, -360, 360);
+  let nextDegrees = clampVal(currentDegrees, -180, 180);
   let nextAngleRad = prevPointerAngleRad;
 
   if (dist >= minHubRadiusPx) {
@@ -2540,14 +2540,14 @@ export function stepSteeringWheelAngle(
         Math.sin(angleRad - prevPointerAngleRad),
         Math.cos(angleRad - prevPointerAngleRad),
       );
-      nextDegrees = clampVal(nextDegrees + (deltaRad * 180) / Math.PI, -360, 360);
+      nextDegrees = clampVal(nextDegrees + (deltaRad * 180) / Math.PI, -180, 180);
     }
     nextAngleRad = angleRad;
   }
 
   let steerInput = 0;
   if (Math.abs(nextDegrees) >= deadzoneDeg) {
-    const fullSteerDeg = 270;
+    const fullSteerDeg = 180;
     const mag = Math.min(1, (Math.abs(nextDegrees) - deadzoneDeg) / (fullSteerDeg - deadzoneDeg));
     steerInput = -Math.sign(nextDegrees) * mag;
   }
@@ -2576,7 +2576,7 @@ export function computeSteeringWheelInput(
     Math.sign(ratio) * Math.min(1, (Math.abs(ratio) - deadzone) / (1 - deadzone));
   return {
     steerInput: -signedMag, // +1 left, -1 right
-    wheelDegrees: signedMag * 360, // full +-360 degree wheel travel
+    wheelDegrees: signedMag * 180, // full +-180 degree wheel travel
   };
 }
 
@@ -2851,7 +2851,12 @@ export interface StuckMeterInput {
 export function stepStuckMeter(
   currentStuckPercent: number,
   input: StuckMeterInput,
-): { stuckPercent: number; isBoggedDown: boolean; isReversingInSnow: boolean } {
+): {
+  stuckPercent: number;
+  isBoggedDown: boolean;
+  isReversingInSnow: boolean;
+  stuckHealthDamage: number;
+} {
   const vehicleId: VehicleId = input.vehicleId ?? (input.isUfo ? 'ufo' : 'truck');
   // UFO hovers above snowdrifts and never gets stuck
   if (vehicleId === 'ufo') {
@@ -2859,6 +2864,7 @@ export function stepStuckMeter(
       stuckPercent: 0,
       isBoggedDown: false,
       isReversingInSnow: false,
+      stuckHealthDamage: 0,
     };
   }
 
@@ -2896,10 +2902,23 @@ export function stepStuckMeter(
     next -= baseDrain * vehicleEscapeScale * dt;
   }
 
+  const clampedStuck = clampVal(next, 0, 100);
+
+  // Staying heavily stuck damages vehicle integrity continuously until 0% life
+  let stuckHealthDamage = 0;
+  if (isBoggedDown && clampedStuck >= 55) {
+    const stuckSeverity = (clampedStuck - 55) / 45;
+    const baseDmgPerSec = 6 + stuckSeverity * 14; // 6%/s at 55% up to 20%/s at 100%
+    const vehicleDmgScale =
+      vehicleId === 'snowmobile' ? 1.15 : vehicleId === 'crawler' ? 0.75 : 1.0;
+    stuckHealthDamage = baseDmgPerSec * vehicleDmgScale * dt;
+  }
+
   return {
-    stuckPercent: clampVal(next, 0, 100),
+    stuckPercent: clampedStuck,
     isBoggedDown,
     isReversingInSnow,
+    stuckHealthDamage,
   };
 }
 

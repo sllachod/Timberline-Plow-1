@@ -890,7 +890,257 @@ export function createUfoPlow(textures: ProceduralTextures): PlowTruckRig {
   };
 }
 
-export function createCabin(variant: number, textures: ProceduralTextures): THREE.Group {
+export function createAlienHabitat(variant: number, textures: ProceduralTextures): THREE.Group {
+  const group = new THREE.Group();
+  const isSaucerPod = variant % 2 === 1;
+
+  // 1. Contact shadow
+  const shadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(5.6, 5.2).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({
+      map: textures.contactShadow,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.48,
+    }),
+  );
+  shadow.position.y = 0.02;
+  group.add(shadow);
+
+  const hullMat = new THREE.MeshStandardMaterial({
+    color: isSaucerPod ? 0x2c344d : 0x3b425c,
+    roughness: 0.34,
+    metalness: 0.72,
+  });
+  const trimChromeMat = new THREE.MeshStandardMaterial({
+    color: 0xcbd5e1,
+    roughness: 0.24,
+    metalness: 0.85,
+  });
+  const darkPadMat = new THREE.MeshStandardMaterial({
+    color: 0x1e2233,
+    roughness: 0.65,
+    metalness: 0.45,
+  });
+  const cyanNeonMat = new THREE.MeshStandardMaterial({
+    name: 'night-emissive',
+    color: 0x67e8f9,
+    emissive: 0x22d3ee,
+    emissiveIntensity: 1.5,
+    roughness: 0.18,
+  });
+  const plasmaAccentMat = new THREE.MeshStandardMaterial({
+    name: 'night-emissive',
+    color: isSaucerPod ? 0x6ee7b7 : 0xf0abfc,
+    emissive: isSaucerPod ? 0x10b981 : 0xd946ef,
+    emissiveIntensity: 1.45,
+    roughness: 0.18,
+  });
+
+  // 2. Octagonal landing deck base (flush at y=0)
+  const deckBase = new THREE.Mesh(
+    new THREE.CylinderGeometry(2.12, 2.34, 0.38, 8),
+    darkPadMat,
+  );
+  deckBase.position.y = 0.19;
+  deckBase.castShadow = true;
+  deckBase.receiveShadow = true;
+  group.add(deckBase);
+
+  const deckGlowRing = new THREE.Mesh(
+    new THREE.TorusGeometry(2.14, 0.055, 6, 16),
+    cyanNeonMat,
+  );
+  deckGlowRing.rotation.x = Math.PI / 2;
+  deckGlowRing.position.y = 0.38;
+  group.add(deckGlowRing);
+
+  if (!isSaucerPod) {
+    // Variant A: Translucent Geodesic Cyan/Violet Alien Biodome
+    const domeGlassMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.22,
+      roughness: 0.14,
+      metalness: 0.25,
+      transparent: true,
+      opacity: 0.56,
+    });
+
+    const floorPlinth = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.78, 1.9, 0.2, 10),
+      hullMat,
+    );
+    floorPlinth.position.y = 0.48;
+    floorPlinth.receiveShadow = true;
+    group.add(floorPlinth);
+
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(1.76, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2),
+      domeGlassMat,
+    );
+    dome.position.y = 0.54;
+    dome.castShadow = true;
+    group.add(dome);
+
+    // Interior alien plasma crystal & ring visible inside the dome
+    const innerCore = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.46, 0),
+      plasmaAccentMat,
+    );
+    innerCore.position.y = 1.28;
+    group.add(innerCore);
+
+    const innerConsole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.48, 0.62, 0.34, 8),
+      trimChromeMat,
+    );
+    innerConsole.position.y = 0.72;
+    group.add(innerConsole);
+
+    // External metallic exoskeleton ribs over the dome
+    [0, Math.PI / 3, (Math.PI * 2) / 3].forEach((rotY) => {
+      const rib = new THREE.Mesh(
+        new THREE.TorusGeometry(1.79, 0.065, 6, 16, Math.PI),
+        trimChromeMat,
+      );
+      rib.position.y = 0.54;
+      rib.rotation.y = rotY;
+      rib.castShadow = true;
+      group.add(rib);
+    });
+
+    // Top alien comms spire & magenta beacon
+    const spireCap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.28, 0.46, 0.28, 8),
+      hullMat,
+    );
+    spireCap.position.y = 2.34;
+    group.add(spireCap);
+
+    const spireMast = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.05, 0.09, 0.88, 6),
+      trimChromeMat,
+    );
+    spireMast.position.y = 2.86;
+    group.add(spireMast);
+
+    const beaconOrb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.16, 8, 8),
+      plasmaAccentMat,
+    );
+    beaconOrb.position.y = 3.36;
+    group.add(beaconOrb);
+  } else {
+    // Variant B: Tiered Emerald/Cyan Hover-Saucer Alien Pod
+    const lowerCore = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.34, 1.56, 1.25, 8),
+      hullMat,
+    );
+    lowerCore.position.y = 1.0;
+    lowerCore.castShadow = true;
+    lowerCore.receiveShadow = true;
+    group.add(lowerCore);
+
+    // Glowing panoramic plasma viewport band
+    const viewportBand = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.42, 1.44, 0.34, 8),
+      plasmaAccentMat,
+    );
+    viewportBand.position.y = 1.18;
+    group.add(viewportBand);
+
+    // Upper flying-saucer overhang roof
+    const saucerLower = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.24, 1.26, 0.42, 12),
+      hullMat,
+    );
+    saucerLower.position.y = 1.78;
+    saucerLower.castShadow = true;
+    group.add(saucerLower);
+
+    const saucerUpper = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.95, 2.24, 0.46, 12),
+      trimChromeMat,
+    );
+    saucerUpper.position.y = 2.22;
+    saucerUpper.castShadow = true;
+    group.add(saucerUpper);
+
+    // 6 glowing plasma rim pods around the saucer edge
+    const nodeGeo = new THREE.SphereGeometry(0.13, 8, 6);
+    for (let k = 0; k < 6; k++) {
+      const ang = (k / 6) * Math.PI * 2;
+      const node = new THREE.Mesh(nodeGeo, k % 2 === 0 ? cyanNeonMat : plasmaAccentMat);
+      node.position.set(Math.cos(ang) * 2.1, 1.98, Math.sin(ang) * 2.1);
+      group.add(node);
+    }
+
+    // Translucent top cupola & twin alien telemetry antennas
+    const cupola = new THREE.Mesh(
+      new THREE.SphereGeometry(0.86, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2),
+      new THREE.MeshStandardMaterial({
+        color: 0x34d399,
+        emissive: 0x059669,
+        emissiveIntensity: 0.25,
+        roughness: 0.16,
+        metalness: 0.2,
+        transparent: true,
+        opacity: 0.62,
+      }),
+    );
+    cupola.position.y = 2.42;
+    group.add(cupola);
+
+    [-0.45, 0.45].forEach((ax) => {
+      const ant = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.04, 0.06, 0.72, 6),
+        trimChromeMat,
+      );
+      ant.position.set(ax, 3.05, -0.2);
+      ant.rotation.z = ax * -0.28;
+      group.add(ant);
+
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 6), cyanNeonMat);
+      tip.position.set(ax * 1.18, 3.4, -0.2);
+      group.add(tip);
+    });
+  }
+
+  // 3. Pressurized Front Airlock Tunnel + Glowing Portal Hatch (shared silhouette cue)
+  const airlockShell = new THREE.Mesh(
+    new THREE.BoxGeometry(1.06, 1.24, 0.74),
+    hullMat,
+  );
+  airlockShell.position.set(0, 0.98, 1.68);
+  airlockShell.castShadow = true;
+  group.add(airlockShell);
+
+  const airlockTrim = new THREE.Mesh(
+    new THREE.BoxGeometry(1.14, 0.16, 0.78),
+    trimChromeMat,
+  );
+  airlockTrim.position.set(0, 1.6, 1.68);
+  group.add(airlockTrim);
+
+  const airlockDoorGlow = new THREE.Mesh(
+    new THREE.BoxGeometry(0.68, 0.96, 0.1),
+    cyanNeonMat,
+  );
+  airlockDoorGlow.position.set(0, 0.92, 2.04);
+  group.add(airlockDoorGlow);
+
+  return group;
+}
+
+export function createCabin(
+  variant: number,
+  textures: ProceduralTextures,
+  isLunar = false,
+): THREE.Group {
+  if (isLunar) {
+    return createAlienHabitat(variant, textures);
+  }
   const group = new THREE.Group();
 
   const stoneMat = new THREE.MeshStandardMaterial({

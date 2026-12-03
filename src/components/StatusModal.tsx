@@ -58,21 +58,26 @@ export const StatusModal: React.FC<StatusModalProps> = ({
       ? '¡Buen Trabajo en el Barrio!'
       : hud.stars === 1
       ? '¡Turno Completado con Daños!'
+      : hud.defeatReason === 'stuck' || hud.defeatReason === 'wrecked'
+      ? '¡Vehículo Sin Integridad!'
       : '¡Demasiada Destrucción Urbana!';
 
-  const infiniteDefeatTitle =
+  const vehicleDefeatTitle =
     hud.defeatReason === 'wrecked'
       ? '¡Vehículo Averiado!'
       : hud.defeatReason === 'stuck'
-      ? '¡Atascado en la Nieve!'
+      ? '¡Vehículo Destruido en la Nieve!'
       : '¡Fin de la Ruta!';
 
-  const infiniteDefeatDesc =
+  const vehicleDefeatDesc =
     hud.defeatReason === 'wrecked'
-      ? 'Los choques accidentales redujeron la integridad del vehículo a 0%.'
+      ? 'Los impactos y el desgaste redujeron la integridad del vehículo a 0%.'
       : hud.defeatReason === 'stuck'
-      ? 'La nieve profunda bloqueó el vehículo al 100%. ¡Usa Turbo para escapar!'
+      ? 'El vehículo quedó atascado y perdió toda su vida en la nieve. ¡Usa Turbo para salir!'
       : 'Fin del recorrido.';
+
+  const isVehicleLossDefeat =
+    hud.defeatReason === 'stuck' || hud.defeatReason === 'wrecked';
 
   return (
     <div
@@ -110,8 +115,8 @@ export const StatusModal: React.FC<StatusModalProps> = ({
             {isVictory
               ? `¡${hud.stageName} Despejado!`
               : isDefeat
-              ? isInfinite
-                ? infiniteDefeatTitle
+              ? isInfinite || isVehicleLossDefeat
+                ? vehicleDefeatTitle
                 : '¡Límite de Daños Alcanzado!'
               : hud.stageName}
           </h2>
@@ -119,8 +124,8 @@ export const StatusModal: React.FC<StatusModalProps> = ({
             {isVictory
               ? 'Caminos despejados y vecinos felices en todo el barrio.'
               : isDefeat
-              ? isInfinite
-                ? infiniteDefeatDesc
+              ? isInfinite || isVehicleLossDefeat
+                ? vehicleDefeatDesc
                 : `Superaste el ${hud.maxDestructionPercent}% de destrucción urbana permitida.`
               : hud.stageSubtitle}
           </p>

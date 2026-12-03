@@ -40,7 +40,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
   const [joyActive, setJoyActive] = useState(false);
 
-  // Steering Wheel + Pedals state (circular +-360° rotation tracking)
+  // Steering Wheel + Pedals state (circular +-180° rotation tracking)
   const wheelRef = useRef<HTMLDivElement | null>(null);
   const wheelPointerId = useRef<number | null>(null);
   const wheelPrevAngleRef = useRef<number | null>(null);

@@ -908,7 +908,7 @@ export class SnowWorld {
   ): THREE.Group {
     let mesh: THREE.Group;
     if (obs.kind === 'cabin') {
-      mesh = createCabin(obs.variant, this.textures);
+      mesh = createCabin(obs.variant, this.textures, biome === 'lunar');
     } else if (obs.kind === 'car') {
       mesh = createStrandedCar(obs.variant, this.textures);
     } else if (obs.kind === 'pine') {
@@ -2349,16 +2349,19 @@ export class SnowWorld {
         this.score += 150 * this.combo.multiplier;
         this.combo.timer = stats.comboDuration;
         this.boostCharge = 1.0;
-        if (this.gameMode !== 'campaign') {
+        const hadDamage = this.vehicleHealth < 100;
+        if (this.gameMode !== 'campaign' || hadDamage) {
           this.vehicleHealth = Math.min(100, this.vehicleHealth + 15);
           this.stuckPercent = Math.max(0, this.stuckPercent - 30);
-          this.saveInfiniteRecords();
+          if (this.gameMode !== 'campaign') {
+            this.saveInfiniteRecords();
+          }
         } else {
           this.stuckPercent = Math.max(0, this.stuckPercent - 30);
         }
         this.audio.playPickup();
         this.spawnBurst(p.x, 0.8, p.z, 16, 1);
-        const repairNote = this.gameMode !== 'campaign' ? ' · +15% integ.' : '';
+        const repairNote = this.gameMode !== 'campaign' || hadDamage ? ' · +15% integ.' : '';
         this.lastEventBanner =
           p.kind === 'cocoa'
             ? `¡Chocolate Caliente! +${bonusCoins} Monedas${repairNote}`
@@ -2422,14 +2425,19 @@ export class SnowWorld {
       heaterLevel: this.upgrades.heater,
       vehicleId: this.selectedVehicle,
     });
-    this.stuckPercent =
-      this.gameMode === 'campaign'
-        ? Math.min(96, stuckStep.stuckPercent)
-        : stuckStep.stuckPercent;
+    this.stuckPercent = stuckStep.stuckPercent;
     this.isBoggedDown = stuckStep.isBoggedDown;
+    if (stuckStep.stuckHealthDamage > 0) {
+      this.vehicleHealth = Math.max(0, this.vehicleHealth - stuckStep.stuckHealthDamage);
+    }
     this.bogWarningTimer = Math.max(0, this.bogWarningTimer - dt);
 
-    if (stuckStep.isReversingInSnow && this.stuckPercent >= 6 && this.bogWarningTimer <= 0) {
+    if (stuckStep.stuckHealthDamage > 0 && this.bogWarningTimer <= 0) {
+      this.lastEventBanner = '¡Vehículo atascado dañándose! Sal rápido o usa Turbo';
+      this.bannerTimer = 2.6;
+      this.bogWarningTimer = 3.0;
+      this.audio.playBump({ x: this.truckX, y: 0.4, z: this.truckZ }, 2.6);
+    } else if (stuckStep.isReversingInSnow && this.stuckPercent >= 6 && this.bogWarningTimer <= 0) {
       this.lastEventBanner = '¡Te estás atorando en reversa! Sal de ahí rápido';
       this.bannerTimer = 2.6;
       this.bogWarningTimer = 3.2;
@@ -2443,8 +2451,21 @@ export class SnowWorld {
       this.bogWarningTimer = 4.0;
     }
 
-    if (this.gameMode !== 'campaign' && this.stuckPercent >= 100) {
-      this.triggerInfiniteDefeat('stuck');
+    if (this.vehicleHealth <= 0) {
+      const reason = this.stuckPercent >= 80 ? 'stuck' : 'wrecked';
+      if (this.gameMode === 'campaign') {
+        this.phase = 'gameover';
+        this.outcome = 'defeat';
+        this.defeatReason = reason;
+        this.saveStageRecord(false);
+        document.body.dataset.state = 'gameover';
+        this.audio.silenceLoops();
+        this.audio.playDefeat();
+        this.clearHeldInputs();
+        this.emitHud();
+      } else {
+        this.triggerInfiniteDefeat(reason);
+      }
       return;
     }
 
